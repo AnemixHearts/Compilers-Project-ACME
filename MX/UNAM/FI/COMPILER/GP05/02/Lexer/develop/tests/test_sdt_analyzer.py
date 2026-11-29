@@ -39,6 +39,53 @@ class TestSDTAnalyzer(unittest.TestCase):
 
         return scanner, analyzer, sdt_ok, sdt_line
 
+    def analyze_tree(self, codigo):
+        """Ejecuta Lexer -> Parser -> SDT y conserva la raíz del árbol."""
+
+        scanner = Scanner(codigo)
+        tokens = scanner.escanear()
+
+        self.assertEqual(
+            scanner.errores,
+            [],
+            "La entrada contiene errores léxicos."
+        )
+
+        parser = LL1Parser()
+        parse_ok, root, syntax_line = parser.parse(tokens)
+
+        self.assertTrue(
+            parse_ok,
+            f"Error sintáctico en línea {syntax_line}: "
+            f"{parser.error_message}"
+        )
+
+        analyzer = SDTAnalyzer(scanner.symbol_table)
+        sdt_ok, sdt_line = analyzer.verify(root)
+
+        return scanner, root, analyzer, sdt_ok, sdt_line
+
+    def collect_identifier_nodes(self, root, name):
+        """Devuelve las hojas Identifier que contienen el lexema indicado."""
+
+        matches = []
+
+        def visit(node):
+            token = getattr(node, "token", None)
+
+            if (
+                node.symbol == "Identifier"
+                and token is not None
+                and token.lexema == name
+            ):
+                matches.append(node)
+
+            for child in node.children:
+                visit(child)
+
+        visit(root)
+        return matches
+
     # 1. DECLARACIONES
 
     def test_declaracion_int(self):
@@ -244,6 +291,58 @@ class TestSDTAnalyzer(unittest.TestCase):
             analyzer.error_message
         )
 
+    def test_negacion_unaria_int(self):
+
+        scanner, analyzer, ok, line = self.analyze(
+            "int x = -5;"
+        )
+
+        self.assertTrue(ok, analyzer.error_message)
+
+        self.assertEqual(
+            scanner.symbol_table.lookup("x").type,
+            "int"
+        )
+
+    def test_negacion_unaria_real(self):
+
+        scanner, analyzer, ok, line = self.analyze(
+            "real x = -0.5;"
+        )
+
+        self.assertTrue(ok, analyzer.error_message)
+
+        self.assertEqual(
+            scanner.symbol_table.lookup("x").type,
+            "real"
+        )
+
+    def test_negacion_unaria_rechaza_bool(self):
+
+        scanner, analyzer, ok, line = self.analyze(
+            "bool x = -True;"
+        )
+
+        self.assertFalse(ok)
+
+        self.assertIn(
+            "solamente acepta int o real",
+            analyzer.error_message
+        )
+
+    def test_negacion_unaria_rechaza_string(self):
+
+        scanner, analyzer, ok, line = self.analyze(
+            'string x = -"Hola";'
+        )
+
+        self.assertFalse(ok)
+
+        self.assertIn(
+            "solamente acepta int o real",
+            analyzer.error_message
+        )
+
     # 4. ESTRUCTURAS DE CONTROL
 
     def test_if_con_condicion_booleana(self):
@@ -375,7 +474,76 @@ class TestSDTAnalyzer(unittest.TestCase):
             "int"
         )
 
-    # 6. PRINTF
+    # 6. VÍNCULOS CON LA TABLA DE SÍMBOLOS (symbol_ref)
+
+    def test_symbol_ref_en_declaracion_asignacion_y_uso(self):
+        codigo = "int x = 10; x = 20; printf(x);"
+
+        scanner, root, analyzer, ok, line = self.analyze_tree(codigo)
+
+        self.assertTrue(ok, analyzer.error_message)
+
+        occurrences = self.collect_identifier_nodes(root, "x")
+        self.assertEqual(len(occurrences), 3)
+
+        symbol = scanner.symbol_table.lookup("x")
+        self.assertIsNotNone(symbol)
+
+        # Declaración, destino de asignación y uso en printf
+        # deben apuntar al mismo objeto Symbol.
+        for node in occurrences:
+            self.assertIs(node.symbol_ref, symbol)
+
+    def test_symbol_ref_se_conserva_al_cerrar_ambito(self):
+        codigo = """
+        if (True) {
+            int local = 7;
+            printf(local);
+        }
+        """
+
+        scanner, root, analyzer, ok, line = self.analyze_tree(codigo)
+
+        self.assertTrue(ok, analyzer.error_message)
+
+        occurrences = self.collect_identifier_nodes(root, "local")
+        self.assertEqual(len(occurrences), 2)
+
+        declaration_symbol = occurrences[0].symbol_ref
+        usage_symbol = occurrences[1].symbol_ref
+
+        self.assertIsNotNone(declaration_symbol)
+        self.assertIs(usage_symbol, declaration_symbol)
+        self.assertEqual(declaration_symbol.type, "int")
+
+        # El nombre sale de la tabla activa, pero el árbol conserva
+        # la referencia al objeto Symbol de la declaración local.
+        self.assertIsNone(scanner.symbol_table.lookup("local"))
+
+    def test_symbol_ref_se_conserva_en_for(self):
+        codigo = """
+        for (int i = 0; i < 2; i = i + 1) {
+            printf(i);
+        }
+        """
+
+        scanner, root, analyzer, ok, line = self.analyze_tree(codigo)
+
+        self.assertTrue(ok, analyzer.error_message)
+
+        occurrences = self.collect_identifier_nodes(root, "i")
+        self.assertEqual(len(occurrences), 5)
+
+        symbol = occurrences[0].symbol_ref
+        self.assertIsNotNone(symbol)
+
+        for node in occurrences:
+            self.assertIs(node.symbol_ref, symbol)
+
+        # La variable del for deja de estar activa al terminar el ciclo.
+        self.assertIsNone(scanner.symbol_table.lookup("i"))
+
+    # 7. PRINTF
 
     def test_printf_con_argumentos(self):
 

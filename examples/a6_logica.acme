@@ -1,0 +1,2 @@
+bool b = True and not False;
+printf(b);

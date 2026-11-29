@@ -16,29 +16,45 @@
 <body>
 
 {% macro render_tree(node) %}
-<li>
-    <span class="tree-node">
-        <strong>{{ node.symbol }}</strong>
-
-        {% if node.token %}
-            <span class="tree-token">{{ node.token.lexema }}</span>
-        {% endif %}
-
-        {% if node.data_type != "void" %}
-            <span class="tree-type">{{ node.data_type }}</span>
-        {% endif %}
-
-        <small>Línea {{ node.line }}</small>
-    </span>
-
+<div class="tree-item">
     {% if node.children %}
-        <ul>
-            {% for child in node.children %}
-                {{ render_tree(child) }}
-            {% endfor %}
-        </ul>
+        <details class="tree-branch" open>
+            <summary class="tree-node">
+                <strong>{{ node.symbol }}</strong>
+
+                {% if node.token %}
+                    <span class="tree-token">{{ node.token.lexema }}</span>
+                {% endif %}
+
+                {% if node.data_type != "void" %}
+                    <span class="tree-type">{{ node.data_type }}</span>
+                {% endif %}
+
+                <small>Línea {{ node.line }}</small>
+            </summary>
+
+            <ul class="tree-children">
+                {% for child in node.children %}
+                    <li>{{ render_tree(child) }}</li>
+                {% endfor %}
+            </ul>
+        </details>
+    {% else %}
+        <span class="tree-node tree-leaf">
+            <strong>{{ node.symbol }}</strong>
+
+            {% if node.token %}
+                <span class="tree-token">{{ node.token.lexema }}</span>
+            {% endif %}
+
+            {% if node.data_type != "void" %}
+                <span class="tree-type">{{ node.data_type }}</span>
+            {% endif %}
+
+            <small>Línea {{ node.line }}</small>
+        </span>
     {% endif %}
-</li>
+</div>
 {% endmacro %}
 
 
@@ -50,14 +66,65 @@
 
         <div>
             <h1>Compilador</h1>
-            <p>Lexer, Parser y SDT - Grupo 05 - Equipo 02 - FI UNAM</p>
+            <p>Lexer, Parser, SDT, generación, enlace y ejecución - Equipo 02 - FI UNAM</p>
         </div>
 
         <div class="badge">
-            DFA + LL(1) + SDT
+            DFA + LL(1) + SDT + IR + VM
         </div>
 
     </header>
+
+
+    <!-- EJEMPLOS PREDEFINIDOS -->
+    <section class="panel examples-panel">
+        <div class="section-title">
+            <h2>Ejemplos rápidos</h2>
+            <span>5 casos de prueba</span>
+        </div>
+
+        <p class="examples-help">
+            Selecciona un caso para cargarlo en el editor. Después presiona
+            <strong>Analizar código</strong> para ejecutar el compilador.
+        </p>
+
+        <div class="examples-grid">
+            <button type="button" class="example-card" data-example="valid">
+                <span class="example-kind">A1 · Éxito</span>
+                <strong>Programa válido</strong>
+                <small>Ciclo for, condición y salida Total 3.</small>
+                <span class="example-load">Cargar ejemplo</span>
+            </button>
+
+            <button type="button" class="example-card" data-example="lexical">
+                <span class="example-kind">Lexer</span>
+                <strong>Error léxico</strong>
+                <small>Identificador con un carácter fuera de ASCII.</small>
+                <span class="example-load">Cargar ejemplo</span>
+            </button>
+
+            <button type="button" class="example-card" data-example="syntax">
+                <span class="example-kind">Parser LL(1)</span>
+                <strong>Error sintáctico</strong>
+                <small>Operador en una posición no permitida.</small>
+                <span class="example-load">Cargar ejemplo</span>
+            </button>
+
+            <button type="button" class="example-card" data-example="semantic">
+                <span class="example-kind">SDT</span>
+                <strong>Error semántico</strong>
+                <small>Incompatibilidad entre int y string.</small>
+                <span class="example-load">Cargar ejemplo</span>
+            </button>
+
+            <button type="button" class="example-card" data-example="runtime">
+                <span class="example-kind">Máquina virtual</span>
+                <strong>Error de ejecución</strong>
+                <small>División entre cero durante la ejecución.</small>
+                <span class="example-load">Cargar ejemplo</span>
+            </button>
+        </div>
+    </section>
 
 
     <!-- ENTRADA DE CÓDIGO -->
@@ -70,6 +137,27 @@
         </div>
 
         <form method="post">
+
+            <div class="source-file-toolbar">
+                <div class="source-file-picker">
+                    <input
+                        type="file"
+                        id="source-file"
+                        class="visually-hidden"
+                        accept=".txt,text/plain"
+                        aria-label="Seleccionar archivo de texto"
+                    >
+                    <label for="source-file" class="source-file-button">
+                        Cargar archivo .txt
+                    </label>
+                    <span id="source-file-name" class="source-file-name" aria-live="polite">
+                        Ningún archivo seleccionado
+                    </span>
+                </div>
+                <small class="source-file-hint">
+                    El contenido se copiará al editor; después pulsa Analizar código.
+                </small>
+            </div>
 
             <textarea
                 id="codigo"
@@ -185,9 +273,39 @@
                 {% endfor %}
             </div>
 
-            <p>
-                {{ resultado.sdt_error_message }}
-            </p>
+            <p>{{ resultado.sdt_error_message }}</p>
+
+        {% elif resultado.status == "input_error" %}
+            <div class="error-list">
+                <div class="error-item">
+                    <strong>Input error...</strong>
+                    <span>{{ resultado.input_error_message }}</span>
+                </div>
+            </div>
+
+        {% elif resultado.status == "codegen_error" %}
+            <div class="error-list">
+                <div class="error-item">
+                    <strong>Code generation error...</strong>
+                    <span>Línea {{ resultado.codegen_error_line }}: {{ resultado.codegen_error_message }}</span>
+                </div>
+            </div>
+
+        {% elif resultado.status == "link_error" %}
+            <div class="error-list">
+                <div class="error-item">
+                    <strong>Link error...</strong>
+                    <span>Línea {{ resultado.link_error_line }}: {{ resultado.link_error_message }}</span>
+                </div>
+            </div>
+
+        {% elif resultado.status == "runtime_error" %}
+            <div class="error-list">
+                <div class="error-item">
+                    <strong>Runtime error...</strong>
+                    <span>Línea {{ resultado.runtime_error_line }}: {{ resultado.runtime_error_message }}</span>
+                </div>
+            </div>
 
         {% endif %}
 
@@ -311,12 +429,18 @@
             <span>Parse Tree</span>
         </div>
 
+        <div class="tree-toolbar">
+            <p>Vista horizontal. Haz clic en un nodo para contraer o desplegar sus hijos.</p>
+            <div class="tree-toolbar-actions">
+                <button type="button" class="tree-control" id="expand-tree">Expandir todo</button>
+                <button type="button" class="tree-control" id="collapse-tree">Contraer todo</button>
+            </div>
+        </div>
+
         <div class="tree-wrapper">
-
-            <ul class="tree-list">
+            <div class="tree-canvas">
                 {{ render_tree(resultado.parse_tree) }}
-            </ul>
-
+            </div>
         </div>
 
     </section>
@@ -421,6 +545,64 @@
 
     </section>
 
+    {% endif %}
+
+    <!-- CÓDIGO INTERMEDIO -->
+    {% if resultado.codegen_ok %}
+    <section class="panel">
+        <div class="section-title">
+            <h2>Código intermedio generado</h2>
+            <span>{{ resultado.ir_instructions|length }} instrucciones</span>
+        </div>
+        {% if resultado.ir_instructions %}
+            <pre class="code-output">{% for instruction in resultado.ir_instructions %}{{ instruction }}
+{% endfor %}</pre>
+        {% else %}
+            <div class="empty-state">No se generaron instrucciones.</div>
+        {% endif %}
+    </section>
+    {% endif %}
+
+    <!-- PROGRAMA ENLAZADO -->
+    {% if resultado.link_ok %}
+    <section class="panel">
+        <div class="section-title">
+            <h2>Programa enlazado</h2>
+            <span>{{ resultado.linked_instructions|length }} instrucciones</span>
+        </div>
+        <div class="success-state">Linker Verified!</div>
+        <pre class="code-output">{% for instruction in resultado.linked_instructions %}{{ instruction }}
+{% endfor %}</pre>
+    </section>
+    {% endif %}
+
+    <!-- SALIDA DE LA MÁQUINA VIRTUAL -->
+    {% if resultado.execution_ok is not none %}
+    <section class="panel">
+        <div class="section-title">
+            <h2>Salida de ejecución</h2>
+            <span>Máquina virtual</span>
+        </div>
+        {% if resultado.execution_ok %}
+            <div class="success-state">Ejecución completada correctamente.</div>
+            {% if resultado.execution_output %}
+                <pre class="code-output">{{ resultado.execution_output }}</pre>
+            {% else %}
+                <div class="empty-state">El programa terminó sin generar salida de printf.</div>
+            {% endif %}
+        {% else %}
+            <div class="error-list">
+                <div class="error-item">
+                    <strong>Runtime error...</strong>
+                    <span>Línea {{ resultado.runtime_error_line }}: {{ resultado.runtime_error_message }}</span>
+                </div>
+            </div>
+            {% if resultado.execution_output %}
+                <h3>Salida emitida antes del error</h3>
+                <pre class="code-output">{{ resultado.execution_output }}</pre>
+            {% endif %}
+        {% endif %}
+    </section>
     {% endif %}
 
 
@@ -561,12 +743,94 @@
         <span>Compilador · Equipo 02</span>
 
         <span>
-            Implementación manual: Lexer + Parser LL(1) + SDT
+            Implementación manual: Lexer + Parser LL(1) + SDT + IR + Linker + VM
         </span>
 
     </footer>
 
 </main>
+
+<script>
+    const sourceEditor = document.getElementById("codigo");
+    const sourceFileInput = document.getElementById("source-file");
+    const sourceFileName = document.getElementById("source-file-name");
+
+    // Lee archivos .txt localmente en el navegador y coloca su contenido en el editor.
+    // El archivo no se envía como adjunto: el compilador recibe el texto del textarea.
+    sourceFileInput?.addEventListener("change", async () => {
+        const file = sourceFileInput.files?.[0];
+        if (!file) return;
+
+        if (!file.name.toLowerCase().endsWith(".txt")) {
+            sourceFileName.textContent = "Selecciona un archivo con extensión .txt";
+            sourceFileInput.value = "";
+            return;
+        }
+
+        try {
+            sourceEditor.value = await file.text();
+            sourceFileName.textContent = `Archivo cargado: ${file.name}`;
+
+            document.querySelectorAll("[data-example]").forEach((item) => {
+                item.classList.remove("is-selected");
+            });
+
+            sourceEditor.focus();
+            sourceEditor.scrollIntoView({ behavior: "smooth", block: "center" });
+        } catch (error) {
+            sourceFileName.textContent = `No se pudo leer el archivo: ${file.name}`;
+            console.error("Error al leer el archivo de texto:", error);
+        }
+    });
+
+    // Ejemplos pequeños, construidos con la misma sintaxis que acepta ACME.
+    const quickExamples = {
+        valid: `int total = 0;
+
+for (int i = 0; i < 3; i = i + 1) {
+    total = total + i;
+}
+
+if (total == 3) {
+    printf("Total", total);
+} else {
+    printf("Error");
+}`,
+        lexical: `int niño = 1;`,
+        syntax: `int x = * 10;`,
+        semantic: `int x = "diez";`,
+        runtime: `int n = 1 / 0;
+printf(n);`
+    };
+
+    document.querySelectorAll("[data-example]").forEach((button) => {
+        button.addEventListener("click", () => {
+            const code = quickExamples[button.dataset.example];
+            if (code === undefined) return;
+
+            sourceEditor.value = code;
+            if (sourceFileInput) sourceFileInput.value = "";
+            if (sourceFileName) sourceFileName.textContent = "Ningún archivo seleccionado";
+
+            document.querySelectorAll("[data-example]").forEach((item) => {
+                item.classList.toggle("is-selected", item === button);
+            });
+
+            sourceEditor.focus();
+            sourceEditor.scrollIntoView({ behavior: "smooth", block: "center" });
+        });
+    });
+
+    const treeBranches = () => Array.from(document.querySelectorAll(".tree-branch"));
+
+    document.getElementById("expand-tree")?.addEventListener("click", () => {
+        treeBranches().forEach((branch) => { branch.open = true; });
+    });
+
+    document.getElementById("collapse-tree")?.addEventListener("click", () => {
+        treeBranches().forEach((branch) => { branch.open = false; });
+    });
+</script>
 
 </body>
 </html>

@@ -1,0 +1,4 @@
+string s = "áéíóú0123456789";
+int n = 1;
+
+printf(s, n);

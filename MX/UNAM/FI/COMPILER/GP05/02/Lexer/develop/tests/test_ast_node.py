@@ -14,6 +14,7 @@ class TestASTNode(unittest.TestCase):
         self.assertEqual(node.children, [])
         self.assertEqual(node.data_type, "void")
         self.assertEqual(node.line, 1)
+        self.assertIsNone(node.symbol_ref)
 
     def test_crear_nodo_con_token(self):
         token = Token("INT", "int", 3, 5)

@@ -1,0 +1,2 @@
+int n = 1 / 0;
+printf(n);

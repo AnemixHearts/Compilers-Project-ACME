@@ -205,3 +205,30 @@ if __name__ == "__main__":
                 previous == current
                 and previous.startswith("Match ")
             )
+
+def test_menos_unario_y_resta_binaria(self):
+
+    casos = [
+        "int x = -5;",
+        "real x = -0.5;",
+        "int x = 2 * -3;",
+        "int x = -(2 + 3);",
+        "int x = 3; x = x - 1;",
+        "int x = 3; x = x - -2;"
+    ]
+
+    for codigo in casos:
+
+        with self.subTest(codigo=codigo):
+
+            parser, (ok, root, error_line) = self.analizar(
+                codigo
+            )
+
+            self.assertTrue(
+                ok,
+                f"Error sintáctico: {parser.error_message}"
+            )
+
+            self.assertIsNotNone(root)
+            self.assertIsNone(error_line)

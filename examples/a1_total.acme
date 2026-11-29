@@ -1,0 +1,11 @@
+int total = 0;
+
+for (int i = 0; i < 3; i = i + 1) {
+    total = total + i;
+}
+
+if (total == 3) {
+    printf("Total", total);
+} else {
+    printf("Error");
+}
