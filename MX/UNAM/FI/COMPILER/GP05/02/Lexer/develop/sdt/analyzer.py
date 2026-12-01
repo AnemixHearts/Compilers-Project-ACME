@@ -223,27 +223,38 @@ class SDTAnalyzer:
                 self._node_line(id_node)
             )
 
-        identifier = id_node.token
-
         return self._declare(
-            identifier,
+            id_node,
             declared_type,
             initializer=rest_node,
         )
 
-    def _declare(self, identifier, declared_type, initializer=None):
+
+    def _declare(self, identifier_node, declared_type, initializer=None):
         """
         Comprueba y registra una declaración.
 
-        Si existe un inicializador, también valida su tipo.
+        El inicializador se valida antes de confirmar el tipo de la
+        variable, por lo que una declaración como ``int x = x;`` no
+        puede utilizar su propia variable antes de declararla.
+
+        Conserva en el nodo del identificador la referencia al objeto
+        Symbol que utilizará posteriormente el generador de código.
         """
 
+        if identifier_node is None or identifier_node.token is None:
+            return self._fail(
+                "No se encontró el identificador de la declaración.",
+                self._node_line(identifier_node)
+            )
+
+        identifier = identifier_node.token
         name = identifier.lexema
         line = identifier.linea
 
         entry = self.symtab.lookup(name)
 
-        # No permitir redeclaraciones.
+        # No permitir redeclaraciones mientras el símbolo esté activo.
         if entry is not None and entry.type != "TBD":
             return self._fail(
                 f"Variable '{name}' redeclarada.",
@@ -251,29 +262,29 @@ class SDTAnalyzer:
             )
 
         # El Scanner normalmente ya registró el identificador.
-        # Este caso también permite trabajar con identificadores
-        # que fueron retirados por el cierre de un bloque.
+        # Capturamos el objeto devuelto para conservar su identidad.
         if entry is None:
-            self.symtab.insert(name, line=line)
+            entry = self.symtab.insert(name, line=line)
 
-        # Validar el inicializador, cuando exista.
+        # Validar el inicializador antes de confirmar la declaración.
         if initializer is not None:
-
             if not self._evaluate_node(initializer):
                 return False
 
+            initializer_type = getattr(initializer, "data_type", "void")
+
             if (
-                initializer.data_type != "void"
-                and initializer.data_type != declared_type
+                initializer_type != "void"
+                and initializer_type != declared_type
             ):
                 return self._fail(
                     f"Incompatibilidad de tipos: la variable "
                     f"'{name}' es {declared_type}, pero recibe "
-                    f"{initializer.data_type}.",
+                    f"{initializer_type}.",
                     line
                 )
 
-        # Confirmar la declaración y asignar memoria.
+        # Confirmar tipo, tamaño, dimensión, dirección y línea.
         updated = self.symtab.set(
             name,
             data_type=declared_type,
@@ -286,6 +297,9 @@ class SDTAnalyzer:
                 f"No fue posible registrar la variable '{name}'.",
                 line
             )
+
+        # El nodo conserva el objeto incluso después de cerrar su ámbito.
+        identifier_node.symbol_ref = entry
 
         return True
 
@@ -372,6 +386,9 @@ class SDTAnalyzer:
             line_usage=identifier.linea
         )
 
+        # La asignación referencia la misma declaración del símbolo.
+        identifier_node.symbol_ref = entry
+
         return True
 
     def _evaluate_for_init(self, node):
@@ -416,7 +433,7 @@ class SDTAnalyzer:
                 )
 
             return self._declare(
-                id_node.token,
+                id_node,
                 declared_type,
                 initializer=expression
             )
@@ -682,6 +699,7 @@ class SDTAnalyzer:
 
             F -> ( E )
             F -> not F
+            F -> - F
             F -> Identifier
             F -> Constants
             F -> Literals
@@ -772,6 +790,9 @@ class SDTAnalyzer:
                 line_usage=token.linea
             )
 
+            # La hoja Identifier conserva el objeto Symbol resuelto.
+            first.symbol_ref = entry
+
             node.data_type = entry.type
 
             return True
@@ -798,6 +819,33 @@ class SDTAnalyzer:
                 )
 
             node.data_type = "bool"
+
+            return True
+
+        # Negación aritmética unaria
+
+        if first.symbol == "-":
+
+            if len(node.children) != 2:
+                return self._fail(
+                    "Operación unaria '-' inválida.",
+                    self._node_line(first)
+                )
+
+            operand = node.children[1]
+
+            if not self._evaluate_expression(operand):
+                return False
+
+            if operand.data_type not in ("int", "real"):
+                return self._fail(
+                    "El operador unario '-' solamente "
+                    "acepta int o real.",
+                    self._node_line(first)
+                )
+
+            # La negación conserva el tipo del operando.
+            node.data_type = operand.data_type
 
             return True
 

@@ -28,6 +28,10 @@ class ASTNode:
         # Atributo sintetizado que utilizará el SDT.
         self.data_type = "void"
 
+        # Referencia al símbolo declarado en la tabla de símbolos.
+        # Se utilizará durante la generación de código.
+        self.symbol_ref = None
+
         # Nuestro Token utiliza el atributo 'linea'.
         if token is not None:
             self.line = token.linea

@@ -60,7 +60,14 @@ def index():
     total_errores = len(errores)
 
     if resultado is not None:
-        if resultado["status"] in ("syntax_error", "semantic_error"):
+        if resultado["status"] in (
+            "input_error",
+            "syntax_error",
+            "semantic_error",
+            "codegen_error",
+            "link_error",
+            "runtime_error",
+        ):
             total_errores += 1
 
     return render_template(

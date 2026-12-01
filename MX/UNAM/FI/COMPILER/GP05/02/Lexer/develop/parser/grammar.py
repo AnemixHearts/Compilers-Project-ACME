@@ -264,10 +264,11 @@ PRODUCTIONS = {
         ()
     ],
 
-    # 24. F -> ( E ) | not F | Identifier | Constants | Literals
+    # 24. F -> ( E ) | not F | - F | Identifier | Constants | Literals
     "F": [
         ("(", "E", ")"),
         ("not", "F"),
+        ("-", "F"),
         ("Identifier",),
         ("Constants",),
         ("Literals",)
@@ -547,6 +548,7 @@ STATEMENT_STARTERS = frozenset({
 EXPRESSION_STARTERS = frozenset({
     "(",
     "not",
+    "-",
     "Identifier",
     "Constants",
     "Literals"

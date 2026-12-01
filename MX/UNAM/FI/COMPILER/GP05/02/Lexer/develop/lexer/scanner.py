@@ -75,7 +75,7 @@ class Scanner:
 
             # q0 -> q1
             # Identificador / palabra reservada / booleano.
-            if char.isalpha() or char == "_":
+            if ("a" <= char <= "z" or "A" <= char <= "Z" or char == "_"):
 
                 linea_inicial = self.linea
                 columna_inicial = self.columna

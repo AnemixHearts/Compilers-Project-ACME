@@ -1,0 +1,887 @@
+% ============================================================
+%  Compilers - FINAL PROJECT report: ACME compiler - Team 02, Group 5
+%  Compile with pdfLaTeX (Overleaf default).
+%
+%  DRAFT SWITCH: while \drafttrue is active, items the team must
+%  confirm against the repository are shown in red as [confirm].
+%  Set \draftfalse (line below) before the final submission.
+%
+%  Optional figures: put screenshots in a "figures/" folder:
+%    ui_vm_output.png, ui_tokens_tree.png, ui_ir_linked.png,
+%    ui_errors.png, terminal_tests.png
+%  If a file is missing, a framed placeholder is printed instead.
+% ============================================================
+\documentclass[11pt,a4paper]{article}
+
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\IfFileExists{lmodern.sty}{\usepackage{lmodern}}{}
+\usepackage[english]{babel}
+\usepackage[margin=2.5cm]{geometry}
+\usepackage{amsmath,amssymb}
+\usepackage{booktabs,longtable,array,tabularx,multirow}
+\usepackage{graphicx}
+\usepackage{xcolor}
+\usepackage{enumitem}
+\usepackage{float}
+\usepackage{caption}
+\usepackage{listings}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning,calc}
+\usepackage{fancyhdr}
+\usepackage[hidelinks]{hyperref}
+
+% ---------------- draft switch ----------------
+\newif\ifdraft
+\drafttrue
+\newcommand{\confirm}[1]{\ifdraft\textcolor{red}{\textbf{[confirm]}}\fi#1}
+\newcommand{\confirmnote}[1]{\ifdraft\par\noindent\textcolor{red}{\footnotesize\textbf{[confirm]} #1}\par\fi}
+
+\captionsetup{font=small,labelfont=bf}
+\setlength{\parskip}{4pt}
+\emergencystretch=3em
+\renewcommand{\arraystretch}{1.15}
+
+\pagestyle{fancy}
+\fancyhf{}
+\fancyhead[L]{\small Compilers --- Final Project: ACME Compiler}
+\fancyhead[R]{\small Team 02 \textbar{} Group 5}
+\fancyfoot[C]{\thepage}
+
+\lstset{
+  basicstyle=\ttfamily\footnotesize,
+  frame=single,
+  breaklines=true,
+  columns=fullflexible,
+  backgroundcolor=\color{black!3},
+  showstringspaces=false
+}
+
+\newcommand{\eps}{\varepsilon}
+\newcommand{\nt}[1]{\textit{#1}}
+\newcommand{\tk}[1]{\texttt{#1}}
+\newcommand{\figplaceholder}[2]{%
+  \IfFileExists{figures/#1}{\includegraphics[width=0.85\textwidth]{figures/#1}}{%
+  \fbox{\parbox{0.8\textwidth}{\centering\vspace{1.6cm}Insert screenshot: \texttt{\detokenize{figures/#1}}\\[2pt]\footnotesize #2\vspace{1.6cm}}}}}
+
+\begin{document}
+    \include{portada-compiler}
+    \newpage
+
+\begin{abstract}
+\noindent This report documents the final delivery of the ACME compiler. The two previous deliverables built the front end: a hand-written lexical analyzer based on a deterministic finite automaton~\cite{lexer-report}, and an LL(1) predictive parser with a syntax-directed semantic analyzer~\cite{parser-report}. The final delivery completes the pipeline with a back end: an intermediate-code generator for a stack machine, a linker that resolves labels and storage references, and a virtual machine that executes the linked program and reports run-time errors. The front end was also adjusted (ASCII identifiers, unary minus), and the web interface was extended to inspect every stage. Following the first option of the assignment~\cite{assignment}, every component was written by hand using only the concepts seen in class, without parser generators or other black-box tools. The system is validated with 146 automated tests, 16 example programs and the acceptance matrix A1--A13 of the design.
+\end{abstract}
+
+\tableofcontents
+\newpage
+
+% ============================================================
+\section{Introduction}
+% ============================================================
+A compiler is organised as a pipeline of phases in which each phase consumes the output of the previous one~\cite{aho}. The first deliverable of this project built the lexical analyzer, which answers whether the lexemes belong to the language~\cite{lexer-report}. The second one added the syntax analyzer, which answers whether the tokens form valid statements, and the semantic analyzer based on Syntax-Directed Translation (SDT), which answers whether those statements make sense (declarations, scopes and types)~\cite{parser-report}. Neither of them produces anything that can be \emph{run}: they only accept or reject a program.
+
+The final project asks for a complete compiler, interpreter or assembler built from the topics seen in class~\cite{assignment}. Our team chose to build a \textbf{compiler}: the input is a source-code file, the analyzers validate it, and a linker and a virtual machine (VM) build and execute the result and show it to the user.
+
+\subsection{Objectives}
+\begin{enumerate}[noitemsep]
+  \item Translate a validated ACME program into an intermediate representation (IR) for a stack machine.
+  \item Resolve symbolic jump labels and variable references so that only a consistent program reaches execution.
+  \item Execute the linked program on a virtual machine, producing the output of \texttt{printf} and reporting run-time errors with their source line.
+  \item Integrate all phases under one coordinator, so that the console and the web interface give the same result for the same source file.
+  \item Classify every failure by stage (input, lexical, syntax, semantic, link, run time) and never run a phase whose input is invalid.
+  \item Validate the whole system with automated and manual tests.
+\end{enumerate}
+
+\subsection{Scope}
+The ACME language has scalar variables of four types (\tk{int}, \tk{real}, \tk{string}, \tk{bool}), assignments, arithmetic, relational and logical expressions with unary minus, output with \tk{printf}, and the control structures \tk{if/else}, \tk{while} and \tk{for}. The compiler produces \emph{intermediate} stack code that is executed by the VM; it does not generate native machine code, does not optimise, and the language has no functions or arrays (Section~\ref{sec:limits}).
+
+\subsection{Implementation approach}
+The assignment offers two options: applying only the theoretical concepts seen in class (which grants extra points), or using libraries or tools that hide the process~\cite{assignment}. We kept the first option from the beginning of the project: the DFA, the LL(1) table, the SDT, the code generator, the linker and the VM were written by hand in Python, and the core compiler depends only on the standard library. Flask is limited to the web layer.
+
+\subsection{How the final-project requirements are covered}
+Table~\ref{tab:req} maps each requirement of the final-project document~\cite{assignment} to the place of this report where it is addressed.
+
+\begin{table}[H]
+\centering
+\small
+\begin{tabularx}{\textwidth}{@{}>{\raggedright\arraybackslash}p{4.2cm}X@{}}
+\toprule
+\textbf{Requirement} & \textbf{How it is met}\\
+\midrule
+Compiler whose input is a source-code file & The coordinator reads a UTF-8 source file (console) or the text loaded from a \texttt{.txt} file in the editor (web). Sections~\ref{sec:coord} and~\ref{sec:web}.\\
+Instruction set read, strings passed through analyzers, a linker builds and executes, results shown & Reader $\to$ Lexer $\to$ Parser $\to$ SDT $\to$ Codegen $\to$ Linker $\to$ VM; the output or the error is displayed. Section~\ref{sec:arch}.\\
+Only theoretical concepts (extra points) & No generator tools: hand-written DFA, LL(1) table computed from FIRST/FOLLOW, SDT, IR, linker and VM. Section~\ref{sec:intro-approach}.\\
+Extra: data structures & Explicit stacks (parser and VM), $n$-ary derivation tree, hash tables (predictive table, symbol table, label table). Section~\ref{sec:ds}.\\
+Extra: error handling & Diagnostics classified by stage with cause, line and column; dedicated exception classes (\texttt{LinkerError}, \texttt{VMRuntimeError}, \texttt{CodeGenerationError}) and an instruction limit in the VM; a failing stage blocks the dependent ones. Section~\ref{sec:errors}.\\
+Extra: object-oriented TDAs & \texttt{Token}, \texttt{ASTNode}, \texttt{Symbol}, \texttt{SymbolTable}, \texttt{Instruction}, \texttt{IRProgram}, \texttt{LinkedProgram}. Section~\ref{sec:ds}.\\
+Application architecture and package \texttt{unam.fi.compilers.g5.02} & Layered modules with separated responsibilities. Section~\ref{sec:pkg}.\\
+Public repository link sent by the Project Manager & Repository and commit are listed in Section~\ref{sec:vcs}.\\
+Report and a presentation & This report (to be submitted as \texttt{02-Compilers-FinalProject.pdf}); the presentation is a separate file.\\
+\bottomrule
+\end{tabularx}
+\caption{Coverage of the final-project requirements.}
+\label{tab:req}
+\end{table}
+\label{sec:intro-approach}
+
+\subsection{Organisation of this report}
+Section~\ref{sec:theory} presents the theoretical framework. Section~\ref{sec:dev} describes the design and implementation, applying each concept to ACME. Section~\ref{sec:results} presents the results with the theoretical argument for each output. Section~\ref{sec:conclusions} closes with conclusions and future work.
+
+% ============================================================
+\section{Theoretical Framework}
+\label{sec:theory}
+% ============================================================
+
+\subsection{Phases of a compiler}
+A compiler is usually divided into a \emph{front end} (analysis: lexical, syntax and semantic analysis, which depend on the source language) and a \emph{back end} (synthesis: intermediate-code generation, optimisation and code generation or execution, which depend on the target)~\cite{aho,cooper}. An intermediate representation (IR) decouples both ends: the front end translates the program into the IR and the back end consumes it. The phases of the previous deliverables are summarised below because the final delivery builds on them.
+
+\paragraph{Lexical analysis.} The scanner groups characters into tokens. The lexemes of a language are described by regular expressions and recognised by a deterministic finite automaton (DFA)~\cite{hopcroft}. A DFA scans the input with the \emph{longest-match} rule, and in \emph{panic mode} the scanner records an error, skips the offending characters and resumes at the next token so that several errors can be reported in one pass~\cite{aho}. The alphabet of each token class is part of the specification: a character that is valid inside a string literal may be invalid inside an identifier, because the automaton is in a different state.
+
+\paragraph{Syntax analysis.} Syntax is specified with a context-free grammar (CFG) $G=(N,\Sigma,P,S)$~\cite{chomsky}. A predictive top-down parser selects the production from a single lookahead token and a table $M[A,a]$ built from the FIRST and FOLLOW sets; such grammars are called LL(1) and the parser needs no backtracking and runs in $O(n)$ steps~\cite{lewis-stearns,knuth-topdown,rosenkrantz}. A production $A\to\alpha$ is placed in $M[A,a]$ for every $a\in\mathrm{FIRST}(\alpha)$, and, if $\alpha\Rightarrow^{*}\eps$, for every $a\in\mathrm{FOLLOW}(A)$. An LL(1) grammar has at most one production per cell; an empty cell is a syntax error.
+
+\paragraph{Syntax-directed translation and types.} An SDT attaches semantic rules to the productions and computes attributes of the grammar symbols. A \emph{synthesized} attribute depends only on the children of a node and can be evaluated by a postorder traversal of the parse tree~\cite{knuth-semantics,aho}. The static type of an expression is a synthesized attribute: the types of the operands are known first and then the parent decides whether its operation is defined. A \emph{symbol table} stores, for every identifier, its type, size, scope, address and lines; scopes are implemented by inserting declarations when a block opens and removing them when it closes~\cite{aho,cooper}.
+
+\subsection{Intermediate representations and stack machines}
+Common IR forms are the syntax tree, three-address code and postfix (stack) code~\cite{aho}. In a \emph{stack machine} the operands are kept on an operand stack: an instruction pops its operands and pushes its result, and there are no explicit register names. Stack code is generated by a postorder traversal of the expression tree: the code of each subexpression leaves one value on the stack, and an operator emits an instruction that consumes the two values left by its children~\cite{aho,grune}. For example, $2+3*4$ is translated to \texttt{PUSH 2, PUSH 3, PUSH 4, MUL, ADD}. Stack code is compact, easy to generate, independent of the number of machine registers and easy to interpret, which is why it is used by well-known virtual machines such as the Java VM~\cite{jvm,smith-nair}.
+
+A useful design discipline is to define \emph{stack-height invariants}: after an expression the stack has grown by exactly one value, a statement leaves the stack at the same height as before it, and both branches of a conditional end at the same height. These invariants make code fragments composable and nestable~\cite{aho,meyer}.
+
+\subsection{Translation of control flow and short-circuit evaluation}
+Control structures are translated into conditional and unconditional jumps. Because the position of a forward jump target is not known when the jump is emitted, the generator names the target with a \emph{symbolic label}, and a later step replaces the label by an instruction index (an alternative is backpatching)~\cite{aho,cooper}. In a conditional \texttt{if (C) S1 else S2}, a conditional jump skips to the \texttt{else} branch (or to the end) when $C$ is false, and the true branch ends with a jump to the end. A \texttt{while} loop places a label at its header, so that the condition is re-evaluated before every iteration, and ends with a jump back to it.
+
+For Boolean operators, the value of $B_1\ \mathtt{and}\ B_2$ is already decided by $B_1$ when $B_1$ is false, and the value of $B_1\ \mathtt{or}\ B_2$ is decided when $B_1$ is true. \emph{Short-circuit evaluation} translates these operators into jumps so that $B_2$ is not evaluated when $B_1$ decides the result~\cite{aho}. The static type check still requires \emph{both} operands to be Boolean, but the value of the right operand is only computed when needed; this is why a division by zero in an operand that is never evaluated does not produce an error.
+
+\subsection{Linking}
+A linker takes the object code with symbolic references and produces a program in which every reference is resolved to a concrete location~\cite{levine}. In general this involves building a symbol table of definitions, resolving references, relocating code and storage, and reporting undefined or duplicated symbols. In ACME the unit of linking is a single program: the linker indexes the instructions, builds the label table (a hash table), replaces each symbolic label by the index of its instruction, resolves the declaration references to storage slots, and verifies the consistency of the result before it is loaded. Separating the generator from the linker has a practical reason: the generator can emit a jump to a label that is defined later, and only after the final order of the instructions is fixed can its target be computed and its existence checked.
+
+\subsection{Virtual machines and run-time errors}
+A virtual machine (VM) is an abstract machine, implemented in software, that executes a program in the instruction set of the IR~\cite{smith-nair}. A stack VM keeps a \emph{program counter} (pc), an operand stack, memory for the variables (organised in \emph{frames}, one per active block) and an output buffer, and repeats the fetch--decode--execute cycle until it reaches a halt instruction or an error. Run-time errors are those that cannot be decided from the types alone, such as a division by zero, reading a variable that has no value yet, or an integer overflow. Values follow the standard representations: two's-complement integers of fixed width and IEEE-754 double-precision floating point~\cite{ieee754}. Integer division is defined to truncate toward zero, which differs from the floor division of some host languages for negative operands (e.g.\ $-7/2=-3$, not $-4$).
+
+\subsection{Error handling}
+Errors are classified by the phase that detects them: lexical errors (illegal characters, malformed literals), syntax errors (no production in the table), semantic errors (undeclared variable, type mismatch), link errors (undefined label) and run-time errors~\cite{aho}. A good compiler reports the phase, the cause and the position, recovers when it can (panic mode in the scanner), and does not run a phase whose input is invalid, since the later analysis would be meaningless. Keeping the diagnostics of the compiler separate from the output produced by the compiled program avoids confusing the two.
+
+\subsection{Abstract data types and software architecture}
+An abstract data type (ADT) hides its representation behind a set of operations, and its operations can be specified by preconditions and postconditions~\cite{meyer}. Describing each stage as a component with a precondition (what it receives) and a postcondition (what it delivers) turns the compiler into a layered architecture in which the contract between stages is explicit. Automated unit and integration tests verify those contracts and detect regressions when a stage changes~\cite{unittest}.
+
+% ============================================================
+\section{Development}
+\label{sec:dev}
+% ============================================================
+
+\subsection{The ACME language}
+ACME is a small statically-typed imperative language. Statements end with a semicolon and the bodies of control structures are delimited by mandatory braces (which removes the dangling-else ambiguity). Typing is strict: there is no implicit conversion between \tk{int} and \tk{real}. A comment starts with \tk{\#} and extends to the end of the line. The following program is the integral demonstration used throughout the report (case A1):
+\begin{lstlisting}
+int total = 0;
+for (int i = 0; i < 3; i = i + 1) {
+    total = total + i;
+}
+if (total == 3) { printf("Total", total); }
+else { printf("Error"); }
+\end{lstlisting}
+
+\subsection{Architecture and integration}
+\label{sec:arch}
+The final architecture extends the front end of the previous deliverables with three new stages (Figure~\ref{fig:flow}). Each stage receives the result of the previous one and a failure blocks the dependent stages.
+
+\begin{figure}[H]
+\centering
+\begin{tikzpicture}[
+  box/.style={draw,rounded corners,minimum width=1.55cm,minimum height=0.95cm,align=center,font=\scriptsize},
+  newbox/.style={draw,rounded corners,minimum width=1.55cm,minimum height=0.95cm,align=center,font=\scriptsize,fill=black!10,very thick},
+  arr/.style={-{Stealth[length=2mm]},thick},
+  node distance=0.35cm]
+\node[box] (r) {Reader\\source};
+\node[box,right=of r] (l) {Lexer\\tokens};
+\node[box,right=of l] (p) {Parser\\LL(1) tree};
+\node[box,right=of p] (s) {SDT\\types, scopes};
+\node[newbox,right=of s] (g) {Codegen\\IR};
+\node[newbox,right=of g] (k) {Linker\\labels};
+\node[newbox,right=of k] (v) {VM\\execution};
+\draw[arr] (r)--(l); \draw[arr] (l)--(p); \draw[arr] (p)--(s); \draw[arr] (s)--(g); \draw[arr] (g)--(k); \draw[arr] (k)--(v);
+\node[draw,rounded corners,fill=black!5,minimum width=12cm,font=\scriptsize,below=0.9cm of $(l)!0.5!(k)$] (st) {Shared symbol table \quad\textbar\quad per-stage diagnostics \quad\textbar\quad separate program-output buffer};
+\draw[arr,<->] (l.south) -- (l.south |- st.north);
+\draw[arr,<->] (s.south) -- (s.south |- st.north);
+\draw[arr,<->] (v.south) -- (v.south |- st.north);
+\end{tikzpicture}
+\caption{Pipeline of the ACME compiler. Shaded boxes are the stages added in the final delivery.}
+\label{fig:flow}
+\end{figure}
+
+Table~\ref{tab:contracts} describes each stage as a component with its precondition and postcondition~\cite{meyer}.
+
+\begin{table}[H]
+\centering
+\footnotesize
+\begin{tabularx}{\textwidth}{@{}>{\raggedright\arraybackslash}p{2.3cm}>{\raggedright\arraybackslash}p{3.3cm}X@{}}
+\toprule
+\textbf{Stage} & \textbf{Precondition (input)} & \textbf{Postcondition (output)}\\
+\midrule
+Coordinator (\texttt{main.py}) & UTF-8 file path or string & Runs the stages in sequence; separates diagnostics, trace and program output. An unreadable file produces an input diagnostic.\\
+Lexer & Source text and symbol table & Immutable sequence of \texttt{Token} with line and column, and lexical errors. Identifiers are inserted with type \texttt{TBD}; recovers in panic mode until EOF.\\
+Parser & Tokens without lexical errors & Derivation tree (\texttt{ASTNode}) or the first syntax error with its line. Appends the internal marker \$.\\
+SDT & Tree and symbol table & Verifies declarations, scopes and types; updates metadata and addresses; links each use to its declaration (\texttt{symbol\_ref}).\\
+Codegen & Validated tree with resolved links & IR program for a stack machine: typed instructions, constant table, symbolic labels and an instruction-to-line map.\\
+Linker & IR program & Linked program with jump indices and storage references resolved and validated; blocks the VM on any invalid reference.\\
+VM & Linked program & Executes with an operand stack and memory frames, captures the output of \tk{printf} and reports run-time errors with their line.\\
+\bottomrule
+\end{tabularx}
+\caption{Contracts between stages.}
+\label{tab:contracts}
+\end{table}
+
+\subsection{Coordinator and per-run state}
+\label{sec:coord}
+\texttt{main.py} orchestrates the whole route. It keeps the success indicators and results of every stage (tokens, parser state, SDT result, IR, linked program and execution output), and it advances to a stage only when the previous one finished correctly. In particular, a link error prevents the VM from being invoked~\cite{tech-report}. The coordinator is exposed through \texttt{run\_compiler} (string) and \texttt{run\_compiler\_from\_file} (path). The console and the web interface call the same coordinator and receive the same result structure, and every invocation starts from an independent symbol table, memory and output buffer so that a previous run cannot change the next one~\cite{design}. This is the criterion of case A1: the same file must give the same diagnostics and the same output on both interfaces.
+
+\subsection{Adjustments to the front end}
+The back end required small changes in the previous phases (Table~\ref{tab:adjust}).
+
+\begin{table}[H]
+\centering
+\small
+\begin{tabularx}{\textwidth}{@{}>{\raggedright\arraybackslash}p{2.2cm}X>{\ttfamily\raggedright\arraybackslash}p{3.6cm}@{}}
+\toprule
+\textbf{Component} & \textbf{Adjustment} & \textbf{Location}\\
+\midrule
+Lexer / DFA & Identifiers are restricted to ASCII letters, digits and underscore; a character such as \tk{\~n} outside a string does not form a valid identifier and produces an error at its position. & develop/\allowbreak lexer/\allowbreak dfa.py, scanner.py\\
+Parser LL(1) & Grammar extended with the unary minus (rule 24: $F\to -F$), including \tk{-5}, \tk{-0.5} and \tk{-(2+3)}. & develop/\allowbreak parser/\allowbreak grammar.py, ll1\_parser.py\\
+SDT & Unary minus is accepted only over \tk{int} or \tk{real}; \tk{bool} and \tk{string} produce a semantic error on the line of the sign. & develop/\allowbreak sdt/\allowbreak analyzer.py\\
+AST & Node structure adjusted to support the integration (link to the resolved declaration, \texttt{symbol\_ref}). & develop/\allowbreak models/\allowbreak ast\_node.py\\
+\bottomrule
+\end{tabularx}
+\caption{Adjustments made to the previous phases.}
+\label{tab:adjust}
+\end{table}
+
+\subsubsection{Lexical analysis: alphabet limits and recovery}
+The scanner reads character by character with the state functions of \texttt{dfa.py} (longest match) and reports 1-indexed line and column. It keeps the 40 token types of the first deliverable (Table~\ref{tab:tokens}) and does not use regular-expression libraries~\cite{lexer-report}. An alphanumeric lexeme is read completely and classified in this order: (1) Boolean literal, (2) reserved word or logical operator, (3) identifier. Hence \tk{printed} is an identifier and \tk{print} is a reserved word. For operators the two-character prefix (\tk{==}, \tk{!=}, \tk{<=}, \tk{>=}) is checked first, and an isolated \tk{!} is a lexical error. Strings close at the next double quote (no escape sequences in this scope), and an unclosed string or a malformed real such as \tk{3.} is an error. The sign \tk{-} is always emitted as a separate \texttt{MINUS} token; deciding whether it is a subtraction or a negation is left to the parser. The symbol \$ is the parser's internal end marker and is an error if it appears in the source.
+
+\begin{table}[H]
+\centering
+\small
+\begin{tabularx}{\textwidth}{@{}lrX@{}}
+\toprule
+\textbf{Family} & \textbf{Types} & \textbf{Lexemes and limits}\\
+\midrule
+Reserved words & 15 & \tk{Start, if, then, else, while, for, from, to, print, printf, read, int, real, string, bool}; case-sensitive.\\
+Operators & 14 & Logical \tk{and, or, not}; comparison \tk{==, !=, <=, >=, <, >}; assignment \tk{=}; arithmetic \tk{+, -, *, /}.\\
+Constants and literals & 4 & \texttt{INTEGER}, \texttt{REAL\_NUMBER} (digits before and after the point), \texttt{STRING\_LITERAL} (double quotes), \texttt{BOOL\_LITERAL} (\tk{True}, \tk{False}).\\
+Identifier & 1 & ASCII letter or underscore, then ASCII letters, digits or underscore.\\
+Punctuation & 6 & \tk{( ) \{ \} ; ,}\\
+\midrule
+\textbf{Total} & \textbf{40} & Grouped for reports into five categories (keyword, identifier, operator, constant, punctuation).\\
+\bottomrule
+\end{tabularx}
+\caption{Token catalogue (40 types).}
+\label{tab:tokens}
+\end{table}
+
+The ASCII limit follows from the automaton view: the same letter \tk{\~n} that must be rejected inside an identifier is valid UTF-8 content inside a string, because the DFA is in a different state. Cases A5 and A10 check this behaviour and the panic-mode recovery (two errors at different positions in the same file).
+
+\subsubsection{Syntax analysis: unary minus without losing LL(1)}
+The grammar keeps the 24 numbered groups of the previous deliverable~\cite{parser-report}, and group 24 gains one alternative (Table~\ref{tab:grammar}). Operator precedence is encoded in the levels, from lowest to highest: logical (\tk{and}, \tk{or}, left-associative), relational and equality, additive, multiplicative, prefix operators (\tk{not} and unary \tk{-}, grouped right to left) and primary factors.
+
+\begin{table}[H]
+\centering
+\small
+\begin{tabular}{@{}rll@{}}
+\toprule
+\textbf{\#} & \textbf{Non-terminal} & \textbf{Right-hand side}\\
+\midrule
+1 & \nt{Program} & \nt{StmtList}\\
+2 & \nt{StmtList} & \nt{Stmt}\ \nt{StmtList} $\mid\eps$\\
+3 & \nt{Stmt} & \nt{DeclStmt} $\mid$ \nt{AssignStmt} $\mid$ \nt{PrintStmt} $\mid$ \nt{IfStmt} $\mid$ \nt{WhileStmt} $\mid$ \nt{ForStmt}\\
+4 & \nt{DeclStmt} & \nt{Type}\ \tk{id}\ \nt{DeclRest}\ \tk{;}\\
+5 & \nt{DeclRest} & \tk{=}\ \nt{E} $\mid\eps$\\
+6 & \nt{AssignStmt} & \tk{id}\ \tk{=}\ \nt{E}\ \tk{;}\\
+7 & \nt{PrintStmt} & \tk{printf}\ \tk{(}\ \nt{E}\ \nt{ArgList}\ \tk{)}\ \tk{;}\\
+8 & \nt{ArgList} & \tk{,}\ \nt{E}\ \nt{ArgList} $\mid\eps$\\
+9 & \nt{IfStmt} & \tk{if}\ \tk{(}\ \nt{E}\ \tk{)}\ \tk{\{}\ \nt{StmtList}\ \tk{\}}\ \nt{ElsePart}\\
+10 & \nt{ElsePart} & \tk{else}\ \tk{\{}\ \nt{StmtList}\ \tk{\}} $\mid\eps$\\
+11 & \nt{WhileStmt} & \tk{while}\ \tk{(}\ \nt{E}\ \tk{)}\ \tk{\{}\ \nt{StmtList}\ \tk{\}}\\
+12 & \nt{ForStmt} & \tk{for}\ \tk{(}\ \nt{ForInit}\ \tk{;}\ \nt{E}\ \tk{;}\ \nt{ForUpdate}\ \tk{)}\ \tk{\{}\ \nt{StmtList}\ \tk{\}}\\
+13 & \nt{ForInit} & \nt{Type}\ \tk{id}\ \tk{=}\ \nt{E} $\mid$ \tk{id}\ \tk{=}\ \nt{E}\\
+14 & \nt{ForUpdate} & \tk{id}\ \tk{=}\ \nt{E}\\
+15 & \nt{Type} & \tk{int} $\mid$ \tk{real} $\mid$ \tk{string} $\mid$ \tk{bool}\\
+16--17 & \nt{E}, $\nt{E}'$ & $\nt{E}\to\nt{R}\ \nt{E}'$; $\ \nt{E}'\to\tk{and}\ \nt{R}\ \nt{E}'\mid\tk{or}\ \nt{R}\ \nt{E}'\mid\eps$\\
+18--19 & \nt{R}, $\nt{R}'$ & $\nt{R}\to\nt{A}\ \nt{R}'$; $\ \nt{R}'\to\nt{OpRel}\ \nt{A}\ \nt{R}'\mid\eps$\\
+20--21 & \nt{A}, $\nt{A}'$ & $\nt{A}\to\nt{T}\ \nt{A}'$; $\ \nt{A}'\to\tk{+}\ \nt{T}\ \nt{A}'\mid\tk{-}\ \nt{T}\ \nt{A}'\mid\eps$\\
+22--23 & \nt{T}, $\nt{T}'$ & $\nt{T}\to\nt{F}\ \nt{T}'$; $\ \nt{T}'\to\tk{*}\ \nt{F}\ \nt{T}'\mid\tk{/}\ \nt{F}\ \nt{T}'\mid\eps$\\
+24 & \nt{F} & \tk{(}\ \nt{E}\ \tk{)} $\mid$ \tk{not}\ \nt{F} $\mid$ \textbf{\tk{-}\ \nt{F}} $\mid$ \tk{id} $\mid$ \tk{const} $\mid$ \tk{lit}\\
+\bottomrule
+\end{tabular}
+\caption{Final CFG (the new alternative of group 24 is in bold). \tk{const} is \texttt{INTEGER} or \texttt{REAL\_NUMBER}; \tk{lit} is \texttt{STRING\_LITERAL} or \texttt{BOOL\_LITERAL}; $\nt{OpRel}\in\{\tk{<},\tk{>},\tk{<=},\tk{>=},\tk{==},\tk{!=}\}$.}
+\label{tab:grammar}
+\end{table}
+
+The new alternative raises a question: both the subtraction (rule 21) and the negation (rule 24) start with the same token \texttt{MINUS}. The grammar remains LL(1) because the two uses are selected from \emph{different rows} of the table:
+\begin{itemize}[noitemsep]
+  \item after a complete term the parser has $\nt{A}'$ on top of the stack, and $M[\nt{A}',\tk{-}]$ selects $\nt{A}'\to\tk{-}\ \nt{T}\ \nt{A}'$ (subtraction);
+  \item when an operand is expected the top of the stack is a factor, and $M[\nt{F},\tk{-}]$ selects $\nt{F}\to\tk{-}\ \nt{F}$ (negation).
+\end{itemize}
+The sign becomes part of $\mathrm{FIRST}(\nt{F})$, and therefore of $\mathrm{FIRST}$ of \nt{T}, \nt{A}, \nt{R} and \nt{E}. There is no collision: $\tk{-}\in\mathrm{FOLLOW}(\nt{T}')$ selects $\nt{T}'\to\eps$, while $\tk{-}\notin\mathrm{FOLLOW}(\nt{A}')$, so the cell $M[\nt{A}',\tk{-}]$ holds only the subtraction. The production $\nt{F}\to\tk{-}\ \nt{F}$ is not left-recursive because the sign is consumed before \nt{F} is expanded again, so the recursion advances. \texttt{grammar.py} computes FIRST, FOLLOW and the table automatically and raises an error on any collision, which turns this argument into a check. Table~\ref{tab:trace} shows the expression $\mathtt{a - -2}$, in which both signs appear together.
+
+\begin{table}[H]
+\centering
+\scriptsize
+\begin{tabularx}{\textwidth}{@{}rXlX@{}}
+\toprule
+\textbf{Step} & \textbf{Stack (base $\to$ top; only the expression part)} & \textbf{Lookahead} & \textbf{Action}\\
+\midrule
+1 & \nt{E} & \tk{id} & $\nt{E}\to\nt{R}\ \nt{E}'$\\
+2 & $\nt{E}'$ \nt{R} & \tk{id} & $\nt{R}\to\nt{A}\ \nt{R}'$\\
+3 & $\nt{E}'$ $\nt{R}'$ \nt{A} & \tk{id} & $\nt{A}\to\nt{T}\ \nt{A}'$\\
+4 & $\nt{E}'$ $\nt{R}'$ $\nt{A}'$ \nt{T} & \tk{id} & $\nt{T}\to\nt{F}\ \nt{T}'$\\
+5 & $\nt{E}'$ $\nt{R}'$ $\nt{A}'$ $\nt{T}'$ \nt{F} & \tk{id} & $\nt{F}\to\tk{id}$\\
+6 & $\nt{E}'$ $\nt{R}'$ $\nt{A}'$ $\nt{T}'$ \tk{id} & \tk{id} & match \tk{id}\\
+7 & $\nt{E}'$ $\nt{R}'$ $\nt{A}'$ $\nt{T}'$ & \tk{-} (1st) & $\nt{T}'\to\eps$ ($\tk{-}\in\mathrm{FOLLOW}(\nt{T}')$)\\
+8 & $\nt{E}'$ $\nt{R}'$ $\nt{A}'$ & \tk{-} (1st) & \textbf{$M[\nt{A}',\tk{-}]$}: $\nt{A}'\to\tk{-}\ \nt{T}\ \nt{A}'$ (subtraction)\\
+9 & $\nt{E}'$ $\nt{R}'$ $\nt{A}'$ \nt{T} \tk{-} & \tk{-} (1st) & match \tk{-}\\
+10 & $\nt{E}'$ $\nt{R}'$ $\nt{A}'$ \nt{T} & \tk{-} (2nd) & $\nt{T}\to\nt{F}\ \nt{T}'$\\
+11 & $\nt{E}'$ $\nt{R}'$ $\nt{A}'$ $\nt{T}'$ \nt{F} & \tk{-} (2nd) & \textbf{$M[\nt{F},\tk{-}]$}: $\nt{F}\to\tk{-}\ \nt{F}$ (negation)\\
+12 & $\nt{E}'$ $\nt{R}'$ $\nt{A}'$ $\nt{T}'$ \nt{F} \tk{-} & \tk{-} (2nd) & match \tk{-}\\
+13 & $\nt{E}'$ $\nt{R}'$ $\nt{A}'$ $\nt{T}'$ \nt{F} & \tk{const} & $\nt{F}\to\tk{const}$\\
+14 & $\nt{E}'$ $\nt{R}'$ $\nt{A}'$ $\nt{T}'$ \tk{const} & \tk{const} & match \tk{const}\\
+15--18 & $\nt{E}'$ $\nt{R}'$ $\nt{A}'$ $\nt{T}'$ & \tk{;} & $\eps$-rules for $\nt{T}',\nt{A}',\nt{R}',\nt{E}'$ ($\tk{;}\in$ FOLLOW)\\
+\bottomrule
+\end{tabularx}
+\caption{LL(1) trace of the expression \texttt{a - -2} followed by \tk{;}. The same lookahead \tk{-} selects a subtraction in step 8 and a negation in step 11 because the symbol on top of the stack is different.}
+\label{tab:trace}
+\end{table}
+
+\subsection{Semantic analysis (SDT) and type system}
+\label{sec:sdt}
+The SDT runs only when the parser accepted the whole input. It traverses the tree in postorder, synthesizing the attribute \texttt{data\_type}, and stops at the first semantic error, recording its message and line. Typing is strict (Table~\ref{tab:types}).
+
+\begin{table}[H]
+\centering
+\small
+\begin{tabularx}{\textwidth}{@{}>{\ttfamily}lXX@{}}
+\toprule
+\textbf{Operation} & \textbf{Admitted operands} & \textbf{Result}\\
+\midrule
++ - * / & Two \tk{int} or two \tk{real} & Same type $T$; integer division truncates toward zero.\\
+- (unary) & One \tk{int} or one \tk{real} & Keeps the operand type; with \tk{bool} or \tk{string}, semantic error on the line of the sign.\\
++ (strings) & Two \tk{string} & \tk{string} (concatenation).\\
+< > <= >= & Two \tk{int} or two \tk{real} & \tk{bool}.\\
+== != & Two operands of the same type & \tk{bool}.\\
+and, or, not & Two \tk{bool} (one for \tk{not}) & \tk{bool}.\\
+= & Declared target of type $T$ and expression of type $T$ & Exact match; the line of use is recorded.\\
+\bottomrule
+\end{tabularx}
+\caption{Type compatibility matrix (no implicit conversion between \tk{int} and \tk{real}).}
+\label{tab:types}
+\end{table}
+
+The main rules are the following~\cite{design}:
+\begin{itemize}[noitemsep]
+  \item \textbf{Declaration.} A name is admitted if it is absent from the active table or its type is still \texttt{TBD}; a type already confirmed in any active scope is a redeclaration. The initializer is optional in \nt{DeclStmt} (\tk{int x;} is accepted) and mandatory in a typed \nt{ForInit}. When it exists, it is evaluated \emph{before} the new declaration is confirmed and must have the same type, so \tk{int x = x;} fails if \tk{x} has no previous declaration.
+  \item \textbf{Assignment} (\nt{AssignStmt}, \nt{ForUpdate}, untyped \nt{ForInit}). The target must be declared; then the right-hand side is evaluated, the types must be equal and the line is added to \texttt{line\_usage}.
+  \item \textbf{Identifier in a factor.} It requires an active declaration, records the line of use and synthesizes the declared type.
+  \item \textbf{Control.} \tk{if}, \tk{while} and \tk{for} require a Boolean condition (the error is reported on the line of the keyword). In \tk{if/else} both branches are validated in independent blocks; in \tk{for}, the variable declared in the header lives during the whole loop and is removed in a \texttt{finally} block.
+  \item \textbf{Contract with the generator.} While validating each declaration, assignment and identifier use, the SDT stores the \texttt{Symbol} (or a unique declaration id) in \texttt{ASTNode.symbol\_ref} \emph{before} \texttt{reset()} removes the local variables. Without this link the generator could not tell which variable a name refers to after its scope has closed (case A7).
+\end{itemize}
+The syntax-versus-semantics distinction is visible here: \tk{-True} has a valid derivation (\nt{F}$\to$\tk{-}\nt{F}$\to$\tk{-}\tk{lit}), but the arithmetic negation requires a number, so the SDT rejects it; in \tk{int x = * 10;}, instead, an operand is missing and the parser cannot give the SDT a valid tree.
+
+\subsection{Symbol table, scopes and logical memory}
+\label{sec:symtab}
+The symbol table is shared by the scanner and the SDT. Its attributes are those of the previous deliverable (name, type, size, dimension, \texttt{first\_appearance\_line}, \texttt{declaration\_line}, \texttt{line\_usage} and \texttt{address}); sizes are \tk{int} 4, \tk{real} 8, \tk{bool} 1 and \tk{string} 16 bytes, and logical addresses are hexadecimal and sequential from \texttt{0x1000}. Operations are \texttt{insert}, \texttt{lookup}, \texttt{set} and \texttt{reset}; \texttt{reset(scope\_names)} removes the local declarations when a block closes, or clears the whole table and restarts \texttt{next\_address} at \texttt{0x1000}.
+
+\paragraph{Strings of variable length.} The UTF-8 content of a string can have any length. If that length determined the address of the next variable, a reassignment would invalidate addresses that were already resolved. Therefore each \tk{string} variable occupies a fixed 16-byte \emph{descriptor} that refers to its content, so assigning a new value changes the referenced content but not the address of the variable or its neighbours. With a clean table a string starts at \texttt{0x1000} and the next integer at \texttt{0x1010} (case A8). The 16 bytes are a convention of ACME's logical memory.
+
+\paragraph{Lifetime of local variables.} Each declaration has a stable \texttt{symbol\_ref} during compilation. At run time, entering a block creates a frame whose slots are uninitialised, and leaving it discards the frame. In a \tk{for} loop the header frame lasts until the end of the loop and the body frame is created at every iteration; an outer variable keeps its value between iterations. Reading an empty slot is a run-time error on the line of the read.
+
+\subsection{Intermediate-code generation}
+\label{sec:codegen}
+The generator (\texttt{codegen/generator.py}) receives only validated trees with resolved \texttt{symbol\_ref} and emits an ordered list of \texttt{Instruction} objects, a constant table and an instruction-to-line map, packaged in an \texttt{IRProgram}~\cite{tech-report,design}. The IR is a stack machine (Table~\ref{tab:isa}).
+
+\begin{table}[H]
+\centering
+\small
+\begin{tabularx}{\textwidth}{@{}>{\raggedright\arraybackslash}p{2.6cm}>{\raggedright\arraybackslash}p{3.4cm}X@{}}
+\toprule
+\textbf{Family} & \textbf{Operands} & \textbf{Defined effect}\\
+\midrule
+Load and store & Constant index or symbol id (\texttt{symbol\_ref}) & \texttt{PUSH\_CONST} pushes a typed literal; \texttt{LOAD} pushes the value of a variable; \texttt{STORE} pops the top and saves it in the target.\\
+Operations & Operator, type and line & \texttt{BIN\_OP} pops the right operand first and then the left one, and pushes the result; \texttt{UNARY\_NOT} inverts a Boolean; \texttt{UNARY\_NEG} replaces the numeric top by its opposite of the same type.\\
+Transfer & Symbolic label (resolved at link time) & \texttt{JMP} jumps unconditionally; \texttt{JMP\_FALSE} pops a Boolean and jumps if it is \tk{False}.\\
+Scopes and output & Block id or \tk{printf} arity & \texttt{ENTER\_SCOPE} (scope id and kind) and \texttt{EXIT\_SCOPE} manage local storage; \texttt{PRINT n} pops $n$ arguments keeping their left-to-right order.\\
+Termination & None & \texttt{HALT} ends normal execution and delivers the output buffer.\\
+\bottomrule
+\end{tabularx}
+\caption{Instruction set of the ACME stack machine.}
+\label{tab:isa}
+\end{table}
+The mnemonics and operands were checked against \texttt{generator.py} and \texttt{virtual\_machine.py}. In addition, the generator emits \texttt{LABEL} as a pseudo-instruction that names a position: it is not executable and does not occupy an index once the program is linked. \texttt{BIN\_OP} carries the operator and the result type, and \texttt{UNARY\_NOT}/\texttt{UNARY\_NEG} carry the type of the operand.
+
+\subsubsection{Expressions by composition}
+An expression is translated by composition: each subexpression leaves one value on the stack, and a binary operator consumes the two values produced by its children and leaves one result. Arithmetic, relational and equality operators evaluate the left operand, then the right operand, and emit \texttt{BIN\_OP}. The unary minus evaluates its operand and emits \texttt{UNARY\_NEG}. Indexes into the constant table identify literals, and declaration identities identify storage, which lets the stages tell which operand is a value and which is a variable.
+
+\paragraph{Worked example.} For \verb|int x = 2 + 3 * 4; printf(x);| the constant table maps $0\mapsto2$, $1\mapsto3$, $2\mapsto4$ and the declaration of \texttt{x} receives the id \texttt{S0}. The generated sequence and the evolution of the stack are shown in Table~\ref{tab:stack}. The multiplication produces 12 before the addition combines it with 2, which is how the precedence encoded in the grammar reaches the execution order.
+
+\begin{table}[H]
+\centering
+\small
+\begin{tabular}{@{}rlll@{}}
+\toprule
+\textbf{Index} & \textbf{Instruction} & \textbf{Stack after} & \textbf{Comment}\\
+\midrule
+0 & \texttt{PUSH\_CONST 0} & [2] & literal 2\\
+1 & \texttt{PUSH\_CONST 1} & [2, 3] & literal 3\\
+2 & \texttt{PUSH\_CONST 2} & [2, 3, 4] & literal 4\\
+3 & \texttt{BIN\_OP *} & [2, 12] & $3\cdot4$\\
+4 & \texttt{BIN\_OP +} & [14] & $2+12$\\
+5 & \texttt{STORE S0} & [\,] & \texttt{x} $\leftarrow 14$\\
+6 & \texttt{LOAD S0} & [14] & read \texttt{x}\\
+7 & \texttt{PRINT 1} & [\,] & prints \texttt{14}\\
+8 & \texttt{HALT} & [\,] & normal end\\
+\bottomrule
+\end{tabular}
+\caption{IR and stack evolution for \texttt{int x = 2 + 3 * 4; printf(x);}.}
+\label{tab:stack}
+\end{table}
+
+\subsubsection{Control flow with labels}
+The following schemes show how the control structures use \texttt{JMP} and \texttt{JMP\_FALSE} with symbolic labels (a label names a position \emph{between} instructions and is not executable). Label names are illustrative.
+
+\begin{lstlisting}
+# if (C) { S1 } else { S2 }          # while (C) { S }
+      <code of C>                    Lhead:  <code of C>
+      JMP_FALSE Lelse                        JMP_FALSE Lend
+      <S1>                                   <S>
+      JMP Lend                               JMP Lhead
+Lelse: <S2>                          Lend:
+Lend:
+
+# for (init; C; update) { S }
+      ENTER_SCOPE
+      <init>                         # executed once
+Lhead: <code of C>
+      JMP_FALSE Lend
+      <S>                            # body in its own frame, new at every iteration
+      <update>
+      JMP Lhead
+Lend: EXIT_SCOPE
+\end{lstlisting}
+
+\subsubsection{Short-circuit evaluation}
+With only \texttt{JMP\_FALSE} and \texttt{JMP}, the logical operators can be translated so that exactly one Boolean remains on the stack on both paths. The scheme below follows the instruction set of Table~\ref{tab:isa}; it is the sequence that \texttt{generator.py} emits (the label names shown are illustrative).
+\begin{lstlisting}
+# B1 and B2                      # B1 or B2
+      <code of B1>                     <code of B1>
+      JMP_FALSE Lfalse                 JMP_FALSE Lright
+      <code of B2>                     PUSH_CONST True
+      JMP Lend                         JMP Lend
+Lfalse: PUSH_CONST False         Lright: <code of B2>
+Lend:                            Lend:
+\end{lstlisting}
+When $B_1$ is \tk{False} in the \tk{and} case, the jump skips $B_2$ and pushes the decided value; otherwise the value of $B_2$ is the result. The \tk{or} case is symmetric. This is exactly the behaviour tested by case A6: in \verb|False and (1 / 0 == 0)| the division is never executed.
+
+\subsubsection{Invariants between stages}
+The following agreements allow blocks to be composed and loops to be nested without leaving values of one statement available to the next one~\cite{design}: (i) at the end of an expression a value of its type remains on the stack; (ii) an assignment consumes that value; (iii) a condition consumes a Boolean and both branches of a statement leave the stack at the same height; (iv) each loop iteration returns to its header with the initial stack height. The source line travels with each instruction, so an arithmetic error is reported on the line of the operator and an uninitialised read on the line of the variable use.
+
+\subsection{Linker}
+\label{sec:linker}
+The linker (\texttt{linker/\allowbreak linker.py}) takes an \texttt{IRProgram} and produces a \texttt{LinkedProgram} (\texttt{models/\allowbreak linked\_program.py}). Algorithm~\ref{alg:link} shows its operation; both passes are linear in the number of instructions, and the label table is a hash table.
+
+\begin{figure}[H]
+\begin{lstlisting}
+LINK(ir):
+  # Pass 1: index the instructions and build the label table
+  labels <- empty hash table
+  for each position p in ir (labels do not take an index):
+      if p is a label L:
+          if L in labels:  report "duplicate label"
+          labels[L] <- index of the next instruction
+  # Pass 2: replace symbolic references
+  for each instruction i with a symbolic label L:
+      if L not in labels:  report "undefined jump target"
+      i.target <- labels[L]
+  for each constant index k used: check 0 <= k < len(constants)
+  for each symbol reference s: resolve s to a slot of its scope,
+                               report "unresolved symbol" if invalid
+  check that the last instruction is HALT
+  if any report was made: register it as stage "link" and RETURN failure
+  return LinkedProgram(instructions, constants, line map)
+\end{lstlisting}
+\caption{Label and reference resolution in the linker.}
+\label{alg:link}
+\end{figure}
+
+If a label precedes the instruction of index 8, any jump that names it receives the target 8 in the linked program. The constant table keeps its order, and each reference to a declaration is resolved to a slot of the corresponding scope, even when another independent declaration has the same name. The source line is preserved while the symbolic label is replaced by an index. Table~\ref{tab:link} illustrates the transformation for \verb|int n = 0; while (n < 3) { n = n + 1; } printf(n);| (instructions for scopes are omitted for clarity; indices are illustrative).
+
+\begin{table}[H]
+\centering
+\small
+\begin{tabular}{@{}rll@{\hspace{1.5cm}}rl@{}}
+\toprule
+\multicolumn{3}{c}{\textbf{Before linking (IR)}} & \multicolumn{2}{c}{\textbf{After linking}}\\
+\midrule
+0 & \texttt{PUSH\_CONST 0} & & 0 & \texttt{PUSH\_CONST 0}\\
+1 & \texttt{STORE S0} & & 1 & \texttt{STORE S0}\\
+ & \texttt{Lhead:} & & & \\
+2 & \texttt{LOAD S0} & & 2 & \texttt{LOAD S0}\\
+3 & \texttt{PUSH\_CONST 1} & & 3 & \texttt{PUSH\_CONST 1}\\
+4 & \texttt{BIN\_OP <} & & 4 & \texttt{BIN\_OP <}\\
+5 & \texttt{JMP\_FALSE Lend} & & 5 & \texttt{JMP\_FALSE 11}\\
+6 & \texttt{LOAD S0} & & 6 & \texttt{LOAD S0}\\
+7 & \texttt{PUSH\_CONST 2} & & 7 & \texttt{PUSH\_CONST 2}\\
+8 & \texttt{BIN\_OP +} & & 8 & \texttt{BIN\_OP +}\\
+9 & \texttt{STORE S0} & & 9 & \texttt{STORE S0}\\
+10 & \texttt{JMP Lhead} & & 10 & \texttt{JMP 2}\\
+ & \texttt{Lend:} & & & \\
+11 & \texttt{LOAD S0} & & 11 & \texttt{LOAD S0}\\
+12 & \texttt{PRINT 1} & & 12 & \texttt{PRINT 1}\\
+13 & \texttt{HALT} & & 13 & \texttt{HALT}\\
+\bottomrule
+\end{tabular}
+\caption{Illustrative linking of a \tk{while} loop. Constants: $0\mapsto0$, $1\mapsto3$, $2\mapsto1$. The program prints \texttt{3}.}
+\label{tab:link}
+\end{table}
+
+The separation between the generator and the linker is deliberate: the generator can emit \texttt{JMP\_FALSE Lend} before knowing where \texttt{Lend} will be, and only when the order of the instructions is final can the linker compute the target and check that it exists. Case A12 delivers an IR with a jump to an absent label directly to the linker to isolate this condition: the expected result is a \texttt{Link error...} and the VM must not start.
+
+\subsection{Virtual machine}
+\label{sec:vm}
+The VM (\texttt{vm/virtual\_machine.py}) keeps a program counter, an operand stack, a stack of memory frames for local and global variables, and a standard-output buffer. Algorithm~\ref{alg:vm} summarises its cycle.
+
+\begin{figure}[H]
+\begin{lstlisting}
+RUN(program):
+  pc <- 0; operand_stack <- []; frames <- [global frame]; output <- ""
+  loop:
+      ins <- program.instructions[pc]; pc <- pc + 1
+      case ins.opcode of
+        PUSH_CONST k : push(constants[k])
+        LOAD s       : v <- frame slot of s; if empty: RUNTIME ERROR (line)
+                       push(v)
+        STORE s      : slot of s <- pop()
+        BIN_OP op    : r <- pop(); l <- pop(); push(apply(op, l, r))
+                       # division by zero or int overflow: RUNTIME ERROR
+        UNARY_NEG    : push(-pop())       # overflow check for int
+        UNARY_NOT    : push(not pop())
+        JMP t        : pc <- t
+        JMP_FALSE t  : if pop() is False: pc <- t
+        ENTER_SCOPE  : push a new frame with empty slots
+        EXIT_SCOPE   : discard the top frame
+        PRINT n      : args <- pop n values (left to right)
+                       output += join(args, " ") + newline
+        HALT         : return output
+\end{lstlisting}
+\caption{Fetch--decode--execute cycle of the virtual machine.}
+\label{alg:vm}
+\end{figure}
+
+\paragraph{Execution conventions}~\cite{design,ieee754}:
+\begin{itemize}[noitemsep]
+  \item \textbf{Values.} Signed 32-bit integers (overflow outside $[-2^{31},2^{31}-1]$ is an error), 64-bit IEEE-754 reals, Booleans and UTF-8 strings. The literal \tk{-2147483648} is represented directly as the minimum 32-bit integer, while negating a variable that already holds that minimum overflows on the line of the sign.
+  \item \textbf{Division.} Integer division truncates toward zero. Dividing by zero (integer or real) is a run-time error, not an IEEE infinity.
+  \item \textbf{Output.} \tk{printf} evaluates its arguments left to right, separates them with one space and appends a line break. Strings are printed without quotes and Booleans as \texttt{True} or \texttt{False}. Output already emitted is kept if a later run-time error occurs.
+  \item \textbf{Errors stop immediately.} On a run-time error the VM stops, reporting stage, cause and the line associated with the instruction.
+\end{itemize}
+A run-time error is different from a semantic error: an integer division satisfies the type matrix even when the divisor is zero, and knowing the type of a declared variable does not guarantee that its slot holds a value when it is read. The VM has those values only while it executes each instruction (cases A9 and A11).
+
+\subsection{Error handling and diagnostics}
+\label{sec:errors}
+Every stage reports to a diagnostic mechanism that classifies the error by stage and keeps the cause and the line (and column when it exists). The compilation diagnostics are kept separate from the output of the executed program, both in the console and in the web interface. A failure stops the flow before any dependent stage (Table~\ref{tab:stages}). There is no separate centralised handler: each stage reports through its own mechanism (the scanner and parser return their errors, the SDT an error message and line, and the code generator, linker and VM raise \texttt{CodeGenerationError}, \texttt{LinkerError} and \texttt{VMRuntimeError}, each carrying a message and a source line), and the coordinator \texttt{main.py} gathers them in a single result with a status and the messages for the user. The VM also stops a program that exceeds a limit of 1,000,000 executed instructions, which protects the interface from non-terminating loops.
+
+\begin{table}[H]
+\centering
+\small
+\begin{tabularx}{\textwidth}{@{}>{\raggedright\arraybackslash}p{1.9cm}X>{\raggedright\arraybackslash}p{4.4cm}@{}}
+\toprule
+\textbf{Stage} & \textbf{Condition and behaviour} & \textbf{Message}\\
+\midrule
+Input & Nonexistent file or UTF-8 read error. & Path and reason.\\
+Lexical & Collects errors in panic mode until EOF and stops the flow before the parser. & \texttt{Lexical error...} with lexeme, line and column.\\
+Syntax & Empty cell in $M[A,a]$ or terminal mismatch. The SDT does not run because there is no valid tree. & \texttt{Parsing error...}, \texttt{error in line N}.\\
+Semantic & Valid syntax with a declaration, scope or type error. & \texttt{Parsing Success!}, \texttt{SDT error...}, \texttt{error in line N}.\\
+Code generation & Tree whose structure does not match the grammar (internal inconsistency). & \texttt{Code generation error...} with line.\\
+Link & Duplicate label, nonexistent target or unresolved symbol. The VM is blocked. & \texttt{Link error...} with reference and line.\\
+Run time & Division by zero, read of an uninitialised variable, integer overflow, or exceeding the VM instruction limit. & \texttt{Runtime error...} with cause, line and previous output.\\
+Success & Analysis, linking and execution complete. & \texttt{Parsing Success!}, \texttt{SDT Verified!}, link status and the output of \tk{printf}.\\
+\bottomrule
+\end{tabularx}
+\caption{Outcome by stage.}
+\label{tab:stages}
+\end{table}
+
+\subsection{Interfaces: console and web}
+\label{sec:web}
+The console is the entry route for source files. From the repository root:
+\begin{lstlisting}
+python -m MX.UNAM.FI.COMPILER.GP05.02.Lexer.develop.main -f examples/a1_total.acme
+\end{lstlisting}
+Option \texttt{-s} receives the source as a string and \texttt{-o} saves the report; on success the report also shows the number of executed instructions (66 for case A1). The Flask web application is an interactive demonstration that calls the same coordinator. The editor supports preloaded examples and a \texttt{.txt} file picker: the browser reads the file and places its content in the editor, and compilation starts when the user asks for the analysis. The interface shows the token table, the syntax tree (horizontal layout, branches that collapse and expand), the intermediate code, the linked instructions, the VM output or error and the symbol table, with a reorganised visual layout that separates the stages~\cite{tech-report,grinberg}.
+
+\subsection{Software architecture, ADTs and data structures}
+\label{sec:ds}\label{sec:pkg}
+The code follows a layered structure in which each package has one responsibility (Table~\ref{tab:modules}). Models are shared data types and contain no logic of the stages. The core and the console depend only on the Python standard library; Flask is limited to \texttt{web/}.
+
+\begin{table}[H]
+\centering
+\footnotesize
+\begin{tabularx}{\textwidth}{@{}>{\ttfamily\raggedright\arraybackslash}p{4.3cm}X@{}}
+\toprule
+\textbf{Module} & \textbf{Responsibility}\\
+\midrule
+main.py & Coordinator: Reader $\to$ \dots $\to$ VM; indicators and results per stage.\\
+io/reader.py, io/writer.py & Reading of strings and files; report generation.\\
+lexer/dfa.py, lexer/scanner.py & DFA state functions, positions, panic mode.\\
+parser/grammar.py, parser/ll1\_parser.py & Grammar, FIRST/FOLLOW, predictive table; stack-driven parser and tree.\\
+sdt/analyzer.py & Postorder traversal, types, scopes, \texttt{symbol\_ref}.\\
+symbol\_table/symtab.py & \texttt{Symbol} and \texttt{SymbolTable}.\\
+codegen/generator.py & Tree $\to$ IR.\\
+linker/linker.py & Label and reference resolution; validation.\\
+vm/virtual\_machine.py & Execution on stack and frames.\\
+models/ast\_node.py, instruction.py, ir\_program.py, linked\_program.py & Data types shared between stages.\\
+web/app.py, templates/index.html, static/style.css & Flask application and view.\\
+tests/ & Unit and integration tests of every stage.\\
+\bottomrule
+\end{tabularx}
+\caption{Module organisation.}
+\label{tab:modules}
+\end{table}
+
+\paragraph{Object-oriented ADTs.} \texttt{Token} is an immutable dataclass (type, lexeme, line, column). \texttt{ASTNode} is an $n$-ary tree node (symbol, token, ordered children, synthesized \texttt{data\_type}, line, \texttt{symbol\_ref}). \texttt{Symbol} and \texttt{SymbolTable} encapsulate declarations and uses behind \texttt{insert}, \texttt{lookup}, \texttt{set} and \texttt{reset}. \texttt{Instruction}, \texttt{IRProgram} and \texttt{LinkedProgram} hold the indexed instruction list, the label and constant tables and the instruction-to-line map. Each ADT keeps exactly the information the next stage needs.
+
+\paragraph{Data structures.} Table~\ref{tab:ds} lists the explicit data structures and where each one is used.
+
+\begin{table}[H]
+\centering
+\small
+\begin{tabularx}{\textwidth}{@{}>{\raggedright\arraybackslash}p{3.6cm}X@{}}
+\toprule
+\textbf{Structure} & \textbf{Use}\\
+\midrule
+Explicit stack & Parser stack (initially \texttt{[\$, Program]}) and operand stack and frame stack of the VM.\\
+$n$-ary tree & Derivation tree built by the parser and traversed by the SDT and the generator.\\
+Hash tables & Predictive table $M[A,a]$, symbol table, label table of the linker.\\
+Indexed lists & Instruction list, constant table, instruction-to-line map.\\
+\bottomrule
+\end{tabularx}
+\caption{Data structures.}
+\label{tab:ds}
+\end{table}
+
+\paragraph{Package and delivery format.} The assignment requires the application to be packaged as \texttt{unam.fi.compilers.g5.02} following software-engineering practices~\cite{assignment}. In the repository the package follows the folder convention of the previous deliveries: the code lives under \texttt{MX/UNAM/FI/COMPILER/GP05/02/Lexer/develop/} and every directory has its \texttt{\_\_init\_\_.py}. Because \texttt{02} is not a valid Python identifier for a normal \texttt{import}, modules are launched with \texttt{python -m} from the repository root, and the tests use relative imports, which is why they need the root as top-level directory (option \texttt{-t .}).
+
+% ============================================================
+\section{Results}
+\label{sec:results}
+% ============================================================
+
+\subsection{Validation setup}
+The validation corresponds to the whole automated battery run after moving the changes to the clone of the repository~\cite{tech-report}:
+\begin{lstlisting}
+python -m unittest discover -s .\MX\UNAM\FI\COMPILER\GP05\02\Lexer\develop\tests -t .
+\end{lstlisting}
+The result was \textbf{146 tests executed, all passed, 0 failures, 0 errors}, in 0.078~s (the previous deliverable had 77 tests). The option \texttt{-t .} sets the repository root as the top-level directory, which is necessary because the tests use relative imports. Table~\ref{tab:coverage} summarises what was verified at each stage.
+
+\begin{table}[H]
+\centering
+\small
+\begin{tabularx}{\textwidth}{@{}lX@{}}
+\toprule
+\textbf{Stage} & \textbf{What was verified}\\
+\midrule
+Lexical & ASCII identifiers; invalid characters reported with location.\\
+Syntax & Valid expressions, detection of nonexistent productions and expressions with negative sign.\\
+Semantic & Type compatibility, declarations, scopes and validation of the unary minus.\\
+Generation & Representation of expressions, assignments and control flow.\\
+Link & Label resolution and rejection of nonexistent targets.\\
+Execution & Output, short circuit, uninitialised variable and division by zero.\\
+Interface & Presentation of tokens, syntax tree, IR, linked code and VM output.\\
+\bottomrule
+\end{tabularx}
+\caption{Functional coverage of the test suite.}
+\label{tab:coverage}
+\end{table}
+
+\subsection{Theoretical justification of each outcome}
+
+\subsubsection{Successful compilation and execution (A1)}
+For the program of Section~\ref{sec:dev} the lexer reports no errors, the parser accepts it, and the SDT verifies that both conditions (\verb|i < 3| and \verb|total == 3|) are Boolean. The linker resolves the header and exit labels of the loop and the two targets of the \tk{if/else}. The loop runs with $i=0,1,2$, so \texttt{total} takes the values $0+0=0$, $0+1=1$ and $1+2=3$, the condition \verb|total == 3| is true, and \tk{printf} writes its two arguments separated by a space, with the string without quotes. The only line of output is
+\begin{lstlisting}
+Total 3
+\end{lstlisting}
+The variable \texttt{i} is no longer accessible outside the loop, because its frame was discarded at \texttt{EXIT\_SCOPE}. The same file must give this output in the console and in the web interface; this equivalence follows from both interfaces calling the same coordinator with a fresh state~\cite{design}.
+
+\subsubsection{Errors detected before execution (A3, A4, A5, A7, A10, A12)}
+These cases stop the flow before the VM starts, and each one exposes a different stage.
+\begin{itemize}[noitemsep]
+  \item \textbf{A3} \verb|int x = "diez";| is accepted by the parser (\tk{lit} is a valid factor) but the SDT finds \tk{int} $\neq$ \tk{string}: \texttt{Parsing Success!}, \texttt{SDT error...}, line 1.
+  \item \textbf{A4} \verb|int x = * 10;| has an empty cell $M[\nt{E},\tk{*}]$ because $\tk{*}\notin\mathrm{FIRST}(\nt{E})$: \texttt{Parsing error...}, line 1; the SDT does not run.
+  \item \textbf{A5} \verb|int $x = 1; @| records two lexical errors at (1,5) and (1,13) and, thanks to panic mode, recovers the identifier \texttt{x}; the parser is not executed.
+  \item \textbf{A7} \verb|if (True) { int t = 1; } printf(t);| is syntactically valid, but \texttt{t} was removed from the active table when its block closed, so the SDT reports use outside its scope.
+  \item \textbf{A10} \verb|int niño = 1;| marks \tk{\~n} at (1,7), because it is outside the ASCII alphabet of identifiers; the parser is left unexecuted.
+  \item \textbf{A12} An IR with a jump to an absent label is injected into the linker: \texttt{Link error...} is registered and the VM does not start.
+\end{itemize}
+
+\subsubsection{Run-time errors (A9, A11)}
+\begin{itemize}[noitemsep]
+  \item \textbf{A9} \verb|int n = 1 / 0; printf(n);| satisfies the type matrix (two integers), the linker finishes correctly and the VM detects the division by zero on line 1 without printing anything.
+  \item \textbf{A11} \verb|int x; printf(x);| is accepted by the SDT because the declaration without initializer is valid, but the VM finds an empty slot when executing \texttt{LOAD}: run-time error on line 1. In the loop variant, a variable \verb|int x;| declared in the body, assigned 7 only in the first iteration and printed in both, prints \texttt{7} and stops in the second iteration, because each entry to the body creates an uninitialised frame.
+\end{itemize}
+
+\subsubsection{Valid programs with particular decisions (A2, A6, A8, A13)}
+\begin{itemize}[noitemsep]
+  \item \textbf{A2} \verb|int x = 10;| finishes normally with empty program output; the compiler diagnostics and the program text remain in separate sections.
+  \item \textbf{A6} \texttt{bool b = True and not False; printf(b);} prints \texttt{True}. For the short circuit, \texttt{printf(False and (1 / 0 == 0), True or (1 / 0 == 0));} must print \texttt{False True}: the SDT accepts both (the operands are Boolean) and the VM never evaluates the divisions.
+  \item \textbf{A8} \verb|string s = "abc"; int n = 1;| reserves 16 and 4 bytes, at \texttt{0x1000} for \texttt{s} and \texttt{0x1010} for \texttt{n}. With the 20-byte content \verb|"áéíóú0123456789"| the sizes and addresses do not change and \verb|printf(s, n);| prints the string completely followed by \texttt{1}.
+  \item \textbf{A13} \verb|printf(-5, -0.5, 2 * -3, -(2 + 3), 0 - 5);| prints \texttt{-5 -0.5 -6 -5 -5}. With \verb|int a = 3;|, printing \verb|-a, a-1, a - -2| gives \texttt{-3 2 5}. In independent inputs, \verb|-True| and \verb|-"5"| reach the SDT and produce a type error on the line of the sign.
+\end{itemize}
+
+\paragraph{Declaration and initialization contrasts.} \verb|int x;| is accepted; in \verb|int x; int x;| the SDT rejects the second declaration; \verb|int x = x;| is rejected because the initializer is evaluated before the declaration is confirmed; and \verb|for (int j; True; j = 1) {}| is rejected by the \emph{parser} on line 1 because the header requires an initializer.
+
+\subsection{Acceptance matrix}
+Table~\ref{tab:accept} summarises cases A1--A13 of the design~\cite{design} with the stage at which each outcome is observed and the available evidence. Every case except A12 has a program in \texttt{examples/}; all of them were re-run with the console on the branch head (commit \texttt{b4a1856}) and the observed output matches the expected one. A12 cannot be produced from source text (the generator never emits a missing label), so it is exercised by a linker test.
+
+\begin{table}[H]
+\centering
+\footnotesize
+\begin{tabularx}{\textwidth}{@{}l>{\raggedright\arraybackslash}p{4.2cm}>{\raggedright\arraybackslash}p{2.1cm}X@{}}
+\toprule
+\textbf{Case} & \textbf{Input / expected result} & \textbf{Stage} & \textbf{Evidence}\\
+\midrule
+A1 & Integral demonstration; \texttt{Total 3} on console and web & Run & \texttt{a1\_total.acme}: prints \texttt{Total 3}\\
+A2 & \texttt{int x = 10;} ends without printing & Run & \texttt{a2\_sin\_salida.acme}\\
+A3 & \texttt{int x = "diez";} SDT error, line 1 & Semantic & \texttt{a3\_error\_sema.acme}\\
+A4 & \texttt{int x = * 10;} syntax error, line 1 & Syntax & \texttt{a4\_error\_sintaxis.acme}\\
+A5 & \texttt{int \$x = 1; @} two errors, (1,5) and (1,13) & Lexical & \texttt{a5\_error\_lexico.acme}\\
+A6 & \texttt{True and not False} $\to$ \texttt{True}; short circuit & Run & \texttt{a6\_cortocircuito.acme}, \texttt{a6\_logica.acme}\\
+A7 & Use of \texttt{t} outside its scope (error in line 5) & Semantic & \texttt{a7\_ambito.acme}\\
+A8 & 16 and 4 bytes; \texttt{0x1000}, \texttt{0x1010} & Symbol table & \texttt{a8\_memoria.acme}, \texttt{a8\_utf8.acme}\\
+A9 & \texttt{1 / 0} run-time error, line 1, no output & Run & \texttt{a9\_division\_cero.acme}\\
+A10 & \tk{\~n} marked at (1,7) & Lexical & \texttt{a10\_identificador\_ascii.acme}\\
+A11 & \texttt{int x; printf(x);} run-time error & Run & \texttt{a11\_no\_inicializada.acme}\\
+A12 & IR with absent label $\to$ \texttt{Link error...} & Link & \texttt{test\_linker.py} (nonexistent target)\\
+A13 & Negatives: \texttt{-5 -0.5 -6 -5 -5}, \texttt{-3 2 5} & Run & \texttt{a13\_negativos.acme}, \texttt{a13\_error\_bool.acme}, \texttt{a13\_error\_string.acme}\\
+\bottomrule
+\end{tabularx}
+\caption{Acceptance matrix A1--A13.}
+\label{tab:accept}
+\end{table}
+
+\subsection{Demonstration programs}
+\label{sec:examples}
+The repository includes 16 \texttt{.acme} programs in the root folder \texttt{examples/}, which serve as a bank of acceptance cases and as material for demonstrations~\cite{tech-report}. Table~\ref{tab:examples} lists the five used for the demonstration.
+
+\begin{table}[H]
+\centering
+\small
+\begin{tabularx}{\textwidth}{@{}>{\ttfamily}lXX@{}}
+\toprule
+\textbf{File} & \textbf{What it shows} & \textbf{Result}\\
+\midrule
+a1\_total.acme & Declarations, arithmetic and output. & Prints \texttt{Total 3}.\\
+a13\_negativos.acme & Unary minus and precedence. & Negative values in integers, reals, parentheses and compound operations.\\
+a6\_cortocircuito.acme & Short-circuit evaluation. & The branch that need not be evaluated avoids a division by zero.\\
+a5\_error\_lexico.acme & Reporting of invalid characters. & Lexical errors with their location.\\
+a9\_division\_cero.acme & Run-time error. & The VM identifies the division by zero.\\
+\bottomrule
+\end{tabularx}
+\caption{Demonstration programs.}
+\label{tab:examples}
+\end{table}
+
+\subsection{Interface evidence}
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.5\linewidth]{ui_vm_output.png}
+\caption{Web interface with the program \texttt{int x = 10; printf(x);}: source editor, compiler result and VM output (\texttt{10}).}
+\end{figure}
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.5\linewidth]{ui_tokens_tree.png}
+\caption{Token table (10 tokens) and syntax tree of the same program; the tree panel scrolls vertically.}
+\end{figure}
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.5\linewidth]{ui_ir_linked.png}
+\caption{SDT result, intermediate code and linked program of the same program. It has no jumps, so the linked code equals the IR; label resolution is illustrated in Table~\ref{tab:link}.}
+\end{figure}
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.5\linewidth]{ui_symtab.png}
+\caption{Symbol table after compilation: \texttt{x} is an \texttt{int} of 4 bytes at \texttt{0x1000}, declared in line 1 and used in line 2.}
+\end{figure}
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.5\linewidth]{terminal_tests.png}
+\caption{Execution of the automated suite: 146 tests, all passed.}
+\end{figure}
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.5\linewidth]{terminal_a1.png}
+\caption{Console run of case A1 (\texttt{a1\_total.acme}): all stages verified and output \texttt{Total 3}, the same result obtained in the web interface.}
+\end{figure}
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.5\linewidth]{terminal_a9.png}
+\caption{Run-time error (case A9, \texttt{a9\_division\_cero.acme}): the program passes parsing, SDT and linking, and the VM stops after 3 instructions with \texttt{Division by zero} in line 1 (\texttt{Divisi\'on entre cero} in the console).}
+\end{figure}
+
+\subsection{Version control and delivery status}
+\label{sec:vcs}
+\begin{table}[H]
+\centering
+\small
+\begin{tabularx}{\textwidth}{@{}lX@{}}
+\toprule
+\textbf{Item} & \textbf{Data}\\
+\midrule
+Repository & AnemixHearts / Compilers-Project-ACME (public; the Project Manager sends the link)\\
+Branch & \texttt{feature/compiler-integracion}\\
+Commit & Integration commit \texttt{7b5704a} --- ``Integrate complete ACME compiler pipeline''; branch head \texttt{b4a1856} (uploaded files)\\
+Size of the change & 42 files modified; 3,278 insertions and 210 deletions\\
+Validation & 146 automated tests passed\\
+Reference date & November 29th, 2026 (examples re-run on November 30th)\\
+Merge to \texttt{main} & Through a Pull Request reviewed by the team (the push alone does not merge the branch)\\
+\bottomrule
+\end{tabularx}
+\caption{Version-control data.}
+\end{table}
+
+\subsection{Limitations}
+\label{sec:limits}
+The tests report no performance metrics or code-coverage measurements. The language has no functions, arrays, user input at run time or escape sequences in strings, so the function example of the assignment (\verb|int function(int a){ return a = a+1; }|) cannot be expressed; the assignment states that the examples may differ~\cite{assignment}. Parsing and semantic analysis report only the first error found, while the scanner reports all recoverable lexical errors. The compiler targets an interpreted IR, not native code.
+
+% ============================================================
+\section{Conclusions}
+\label{sec:conclusions}
+% ============================================================
+The final delivery closed the pipeline of the ACME compiler: the validated tree is translated into stack code, a linker resolves labels and storage, and a virtual machine executes the result, so the project now goes from a source file to a program output. All the stages were written by hand with the concepts seen in class, without parser generators or other black-box tools.
+
+Three decisions explain most of the design. First, the contracts between stages (precondition and postcondition) and the stack-height invariants allowed the generator, the linker and the VM to be developed and tested separately and then composed. Second, separating the generator from the linker allows a jump to be emitted before its target is known and the existence of every target to be checked before execution, which is why only a consistent program reaches the VM. Third, the strict separation between types (decided statically by the SDT) and values (known only at run time) explains why \verb|1 / 0| and \verb|int x; printf(x);| are accepted by the analyzers and detected by the VM, and why short-circuit evaluation avoids an error that a full evaluation would produce.
+
+The extension of the front end showed that the same token can be given different roles without losing the LL(1) property, as long as each role is selected from a different row of the table (subtraction in $M[\nt{A}',\tk{-}]$ and negation in $M[\nt{F},\tk{-}]$). The validation, with 146 automated tests passed, 16 example programs and the acceptance matrix A1--A13, shows that every outcome (lexical, syntax, semantic, link, run-time error and success) behaves as justified in Section~\ref{sec:results}.
+
+\paragraph{Future work.} Natural continuations are functions and arrays (the symbol table already has a \texttt{dimension} attribute), a three-address IR with optimisations such as constant folding, generation of native or assembler code, reporting several syntax and semantic errors in one run through synchronising recovery on FOLLOW sets, richer error messages with the set of expected tokens, and a debugger view in the web interface that steps through the VM.
+
+% ============================================================
+\begin{thebibliography}{99}
+\bibitem{aho} A. V. Aho, M. S. Lam, R. Sethi, and J. D. Ullman, \emph{Compilers: Principles, Techniques, and Tools}, 2nd ed. Boston, MA, USA: Pearson/Addison-Wesley, 2006.
+\bibitem{cooper} K. D. Cooper and L. Torczon, \emph{Engineering a Compiler}, 3rd ed. Cambridge, MA, USA: Morgan Kaufmann, 2022.
+\bibitem{grune} D. Grune, H. E. Bal, C. J. H. Jacobs, and K. G. Langendoen, \emph{Modern Compiler Design}, 2nd ed. New York, NY, USA: Springer, 2012.
+\bibitem{hopcroft} J. E. Hopcroft, R. Motwani, and J. D. Ullman, \emph{Introduction to Automata Theory, Languages, and Computation}, 3rd ed. Boston, MA, USA: Pearson/Addison-Wesley, 2006.
+\bibitem{chomsky} N. Chomsky, ``On certain formal properties of grammars,'' \emph{Information and Control}, vol. 2, no. 2, pp. 137--167, 1959.
+\bibitem{lewis-stearns} P. M. Lewis II and R. E. Stearns, ``Syntax-directed transduction,'' \emph{J. ACM}, vol. 15, no. 3, pp. 465--488, 1968.
+\bibitem{rosenkrantz} D. J. Rosenkrantz and R. E. Stearns, ``Properties of deterministic top-down grammars,'' \emph{Information and Control}, vol. 17, no. 3, pp. 226--256, 1970.
+\bibitem{knuth-topdown} D. E. Knuth, ``Top-down syntax analysis,'' \emph{Acta Informatica}, vol. 1, no. 2, pp. 79--110, 1971.
+\bibitem{knuth-semantics} D. E. Knuth, ``Semantics of context-free languages,'' \emph{Math. Systems Theory}, vol. 2, no. 2, pp. 127--145, 1968.
+\bibitem{levine} J. R. Levine, \emph{Linkers and Loaders}. San Francisco, CA, USA: Morgan Kaufmann, 2000.
+\bibitem{smith-nair} J. E. Smith and R. Nair, \emph{Virtual Machines: Versatile Platforms for Systems and Processes}. San Francisco, CA, USA: Morgan Kaufmann, 2005.
+\bibitem{jvm} T. Lindholm, F. Yellin, G. Bracha, and A. Buckley, \emph{The Java Virtual Machine Specification, Java SE 8 Edition}. Upper Saddle River, NJ, USA: Addison-Wesley, 2014.
+\bibitem{ieee754} \emph{IEEE Standard for Floating-Point Arithmetic}, IEEE Std 754-2019, Jul. 2019.
+\bibitem{meyer} B. Meyer, \emph{Object-Oriented Software Construction}, 2nd ed. Upper Saddle River, NJ, USA: Prentice Hall, 1997.
+\bibitem{grinberg} M. Grinberg, \emph{Flask Web Development}, 2nd ed. Sebastopol, CA, USA: O'Reilly Media, 2018.
+\bibitem{unittest} Python Software Foundation, ``unittest --- Unit testing framework,'' Python 3 documentation. [Online]. Available: https://docs.python.org/3/library/unittest.html
+\bibitem{lexer-report} P. F. Cort\'es Guill\'en \emph{et al.}, ``Compilers: Lexer,'' Facultad de Ingenier\'ia, UNAM, Mexico City, Mexico, Group 5, Team 02, Project Rep. 1, Oct. 2026.
+\bibitem{parser-report} P. F. Cort\'es Guill\'en \emph{et al.}, ``Compilers: Parser (LL(1)) and Syntax-Directed Translation (SDT),'' Facultad de Ingenier\'ia, UNAM, Mexico City, Mexico, Group 5, Team 02, Project Rep. 2, Nov. 2026.
+\bibitem{design} Team 02, ``ACME compiler architectural design,'' Facultad de Ingenier\'ia, UNAM, Group 5, internal design document (reference commit bee99272), Nov. 2026.
+\bibitem{tech-report} Team 02, ``ACME compiler: implementation report (support technical report),'' Facultad de Ingenier\'ia, UNAM, Group 5, internal document, repository AnemixHearts/Compilers-Project-ACME, branch feature/compiler-integracion, commit 7b5704a, Nov. 29, 2026.
+\bibitem{assignment} Facultad de Ingenier\'ia, UNAM, ``Final Project: Compiler/Interpreter/Assembler,'' Compilers course, Group 5, assignment instructions, deadline Dec. 1, 2026.
+\end{thebibliography}
+
+\end{document}

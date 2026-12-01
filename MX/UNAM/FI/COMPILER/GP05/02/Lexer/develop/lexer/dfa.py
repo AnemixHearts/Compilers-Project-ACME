@@ -32,7 +32,12 @@ def estado_leyendo_identificador(fuente, puntero):
     while puntero < len(fuente):
         char = fuente[puntero]
 
-        if char.isalnum() or char == "_":
+        if (
+            "a" <= char <= "z"
+            or "A" <= char <= "Z"
+            or "0" <= char <= "9"
+            or char == "_"
+        ):
             puntero += 1
         else:
             break
